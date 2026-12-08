@@ -23,7 +23,8 @@
 # (what to do then, an uninstall that deletes the app's data, is the project's), 4 when the phone's build has work this
 # one lacks (below), 1 for any other failure. It holds the
 # device's lease while it installs (lease.sh: phone, or emulator for an emulator), unless the script holds it already,
-# as one does that checks the phone before it installs.
+# as one does that checks the phone before it installs. Wi-Fi's power save is off while the APK crosses (link.sh's
+# link_boost, 360 s at most, ended as soon as adb install returns).
 #
 # Jobs that build in worktrees of their own install beside each other, and one branched before another's work landed
 # would put a build without that work over it (bsfc_mapper, 2026-11-12: a worktree's build replaced the landed one for
@@ -37,6 +38,7 @@
 # shellcheck disable=SC1091,SC2154  # set by loop/project.sh
 . "$adb_loop_path/phone.sh"
 . "$adb_loop_path/lease.sh"
+. "$adb_loop_path/link.sh"
 
 install_before_clear() { return 0; }
 
@@ -111,11 +113,13 @@ install_apk_held() {
   install_before=$(app_updated)
   install_started=$(date +%s)
   install_out=$(mktemp) || return 1
+  link_boost 360
   # the output on the terminal as it comes, and kept for the reason of a failure; the status through a file, since a
   # pipeline's is tee's
   { timeout 300 adb install -r --fastdeploy "$install_file" </dev/null 2>&1; command echo $? > "$install_out.rc"; } |
     tee "$install_out"
   install_rc=$(cat "$install_out.rc" 2>/dev/null || command echo 1)
+  link_unboost
   install_incompatible=no
   grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE "$install_out" && install_incompatible=yes
   rm -f "$install_out" "$install_out.rc"

@@ -208,6 +208,7 @@ pull_monitor_loop() {
   trap ':' USR1
   # the link as pull_monitor_start found it
   m_t0=$(date +%s); m_last_t=$m_t0; m_last=0; m_rate=0; m_eta_rate=0; m_still=0; m_probe_t=$m_t0; m_key=$pull_link_key
+  m_boost_t=$m_t0
   m_hist=
   m_hints=$(link_hints | paste -sd ';' - | sed 's/;/; /g')
   m_cols=$(pull_cols)
@@ -240,6 +241,10 @@ EOF
     fi
     if [ $((m_now - m_probe_t)) -ge 15 ] && [ "$p_state" != "done" ] && [ "$p_state" != "failed" ]; then
       # one cut short by a slow link (its last line missing) leaves the link as it was
+      # the link boost renewed every 5 minutes, for 10, while the pull runs: its timer ends it if this script cannot
+      if [ "${link_boosted:-}" = yes ] && [ $((m_now - m_boost_t)) -ge 300 ]; then
+        link_boost 600 quiet; m_boost_t=$m_now
+      fi
       m_raw=$(link_probe)
       case "$m_raw" in *"vpnapp:"*) link_read "$m_raw" ;; esac
       m_probe_t=$(date +%s)
@@ -368,10 +373,12 @@ pull_all() {
   echo "into $pull_dest"
   pull_t0=$(date +%s)
   pull_tmp="${TMPDIR:-/tmp}/adb_loop_pull-$$"
+  link_boost 600
   pull_monitor_start
   pull_files "$@"
   pull_rc=$?
   pull_monitor_stop "$pull_rc"
+  link_unboost
   pull_t=$(($(date +%s) - pull_t0))
   if [ "$pull_done" -gt 0 ]; then
     if [ "$pull_t" -gt 0 ]; then

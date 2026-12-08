@@ -4,6 +4,8 @@
 # point's name, the signal, the rate the phone sends at), whether the screen is off and Wi-Fi's power save with it,
 # battery saver, a VPN on the phone and which way adb goes. Sourced by pull.sh, which shows it while a pull runs.
 #
+# link_boost and link_unboost (below) turn Wi-Fi's power save off for a transfer, with a time limit kept on the phone.
+#
 # One adb call of about half a second (cmd wifi status, dumpsys deviceidle, settings, ip); not dumpsys wifi, which on a
 # phone with a long connection history prints megabytes and took over a minute. ADB_LOOP_LINK=0 asks nothing.
 #
@@ -18,7 +20,8 @@ echo "screen: $(dumpsys deviceidle </dev/null 2>/dev/null | grep -m1 -o "mScreen
 echo "saver: $(settings get global low_power </dev/null 2>/dev/null)"
 echo "suspendopt: $(settings get global wifi_suspend_optimizations_enabled </dev/null 2>/dev/null)"
 echo "vpn: $(ip -o -4 addr 2>/dev/null | grep -m1 -oE "(tun|ppp|wg|ipsec)[0-9]+ +inet [0-9.]+")"
-echo "vpnapp: $(dumpsys connectivity </dev/null 2>/dev/null | grep -m1 -oE "VPN:[A-Za-z0-9_.]+")"'
+echo "vpnapp: $(dumpsys connectivity </dev/null 2>/dev/null | grep -m1 -oE "VPN:[A-Za-z0-9_.]+")"
+p=$(cat /data/local/tmp/adb_loop_link.pid 2>/dev/null); [ -n "$p" ] && [ -d "/proc/$p" ] && echo "boost: $p"'
 
 link_probe() {
   [ "${ADB_LOOP_LINK:-1}" != 0 ] || return 0
@@ -59,6 +62,7 @@ link_read() {
   link_powersave=
   if [ "$link_screen" = off ] && [ "$link_suspend" != 0 ]; then link_powersave=on
   elif [ -n "$link_screen" ]; then link_powersave=off; fi
+  if printf '%s\n' "$1" | grep -q '^boost: [0-9]'; then link_powersave=boosted; fi
   link_derive
 }
 
@@ -124,6 +128,7 @@ link_summary() {
   elif [ "$link_wifi" = no ]; then s="Wi-Fi not connected"
   else s="Wi-Fi unknown"; fi
   if [ "$link_powersave" = on ]; then s="$s | screen off: power save"
+  elif [ "$link_powersave" = boosted ]; then s="$s | screen ${link_screen:-?}, power save off (boost)"
   elif [ -n "$link_screen" ]; then s="$s | screen $link_screen"; fi
   [ "$link_saver" != 1 ] || s="$s | battery saver"
   [ -z "$link_vpn_app" ] || s="$s | VPN $link_vpn_app"
@@ -140,4 +145,77 @@ link_hints() {
   [ "$link_band" != "2.4 GHz" ] || echo "the phone is on 2.4 GHz, several times slower than 5 GHz"
   [ "$link_signal" != weak ] || echo "the signal is weak ($link_rssi dBm)"
   [ "$link_route" != VPN ] || echo "adb goes over the VPN, not the LAN"
+}
+
+# --- the boost: Wi-Fi's power save off for a transfer
+#
+# With the screen off Android puts Wi-Fi in power save, and a transfer from an idle phone starts slowly or stalls (the
+# Moto Z2, 2026-12-08: 4 MB in 5.2 s cold with the screen off, 1.4 s with the boost; once a stall of 260 s;
+# docs/link.org). Android's cmd wifi force-hi-perf-mode turns it off, as root, but it has no time limit of its own: it
+# holds until turned off or the phone restarts. So link_boost SECONDS, in one adb call, on the phone:
+#
+#   - takes a kernel wake lock (/sys/power/wake_lock, "name timeout_ns") that the kernel drops by itself 60 s after
+#     SECONDS: while it is held the CPU does not suspend, so the timer below counts real time (a plain sleep on a
+#     phone stops while the CPU suspends: a sleep 900 was still running after 27 minutes);
+#   - turns hi-perf mode on;
+#   - starts a timer of its own session (setsid -d, so that adb shell returns at once and the timer outlives adb's
+#     connection) that after SECONDS turns hi-perf mode off, lets the wake lock go and logs "adb_loop: link boost
+#     ended" in the phone's logcat.
+#
+# Called again it replaces the timer, so a long transfer renews it (pull.sh's monitor every 5 minutes). link_unboost
+# ends it at once, as the scripts do when their transfer ends; the timer is for when they cannot (the machine gone, the
+# script killed). A second job's boost replaces the first's, and the first's end then ends both: the second's transfer
+# goes on, slower. Nothing when adb is not root on the phone (it says so), on the emulator, or with ADB_LOOP_BOOST=0.
+
+link_boost_name=adb_loop_link
+link_boost_dir=/data/local/tmp
+link_boost_sys=/sys/power
+
+# The phone's side, run as sh -c with: $1 the seconds (0: end it now), $2 the name, $3 the pid file's directory, $4
+# /sys/power. One line out: "boost: on SECONDS lock|nolock", "boost: off", "boost: not root" or "boost: no hi-perf
+# mode". No single quotes in it: it goes to the phone inside them.
+# shellcheck disable=SC2016  # expanded on the phone
+link_boost_script='[ "$(id -u)" = 0 ] || { echo "boost: not root"; exit 0; }
+f=$3/$2.pid
+if [ -s "$f" ]; then p=$(cat "$f"); pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; rm -f "$f"; fi
+if [ "$1" = 0 ]; then
+  cmd wifi force-hi-perf-mode disabled </dev/null >/dev/null 2>&1
+  echo "$2" > "$4/wake_unlock" 2>/dev/null
+  echo "boost: off"; exit 0
+fi
+cmd wifi force-hi-perf-mode enabled </dev/null >/dev/null 2>&1 || { echo "boost: no hi-perf mode"; exit 0; }
+if echo "$2 $(($1 + 60))000000000" > "$4/wake_lock" 2>/dev/null; then w=lock; else w=nolock; fi
+setsid -d sh -c "echo \$\$ > $f; sleep $1; cmd wifi force-hi-perf-mode disabled </dev/null >/dev/null 2>&1; echo $2 > $4/wake_unlock 2>/dev/null; rm -f $f; log -t adb_loop link boost ended after $1 s" </dev/null >/dev/null 2>&1 &
+echo $! > "$f"
+echo "boost: on $1 $w"'
+
+link_boost_call() {
+  timeout 20 adb shell "sh -c '$link_boost_script' adb_loop_boost $1 $link_boost_name $link_boost_dir $link_boost_sys" \
+    </dev/null 2>/dev/null | tr -d '\r'
+}
+
+# link_boost SECONDS [quiet]: says what it did, one line, unless quiet; link_boosted is yes when it is on
+link_boost() {
+  [ "${ADB_LOOP_BOOST:-1}" != 0 ] || return 0
+  case "${ANDROID_SERIAL:-}" in emulator-*) return 0 ;; esac
+  link_boost_out=$(link_boost_call "$1")
+  case "$link_boost_out" in "boost: on"*) link_boosted=yes ;; *) link_boosted= ;; esac
+  [ "${2:-}" != quiet ] || return 0
+  case "$link_boost_out" in
+    "boost: on "*" lock") echo "Wi-Fi's power save off on the phone for up to $1 s (link boost)" ;;
+    "boost: on "*) echo "Wi-Fi's power save off on the phone for up to $1 s, without a wake lock: its end may come late" ;;
+    "boost: not root") echo "Wi-Fi's power save left as it is: adb is not root on the phone" ;;
+    "boost: no hi-perf mode") echo "Wi-Fi's power save left as it is: the phone has no cmd wifi force-hi-perf-mode" ;;
+    *) echo "Wi-Fi's power save left as it is: the phone did not answer the link boost" ;;
+  esac
+}
+
+# ends a boost this script started, at once
+link_unboost() {
+  [ "${link_boosted:-}" = yes ] || return 0
+  link_boosted=
+  case "$(link_boost_call 0)" in
+    "boost: off") ;;
+    *) echo "the link boost did not answer its end: the phone's timer ends it" ;;
+  esac
 }

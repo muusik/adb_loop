@@ -24,8 +24,11 @@ sign_reader and squiggle_snap. So far:
   802.11n/ac/ax/be), the band and channel, the access point's name, the signal, the rate the phone
   sends at, whether the screen is off and Wi-Fi's power save with it, battery saver, a VPN on the
   phone, and whether adb goes over the LAN, the VPN or USB; with a hint for each that slows a pull.
+  And the link boost: Wi-Fi's power save off on the phone for a transfer, as root, ended by a timer
+  on the phone if the script cannot end it (docs/link.org).
 - =install.sh= :: a build installed over the app: by fast deploy, checked by the package's update
-  time, the logcat cleared, the label recorded and the app started again if it was running.
+  time, with the link boost while the APK crosses, the logcat cleared, the label recorded and the
+  app started again if it was running.
 - =lease.sh= :: a named lease held by part of a script, shared by every session and job on the
   machine through bread_ladder's =bl-lease=; nothing where that is missing. =install.sh= holds the
   device's (=phone=, or =emulator= for an emulator) while it installs.

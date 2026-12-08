@@ -1,0 +1,80 @@
+#+TITLE: The link to the phone, and Wi-Fi's power save
+#+DATE: 2026-12-08
+
+=link.sh= says what the link to the phone is (since 2026-11-11, shown by =pull.sh= while it runs),
+and since 2026-12-08 it also turns Wi-Fi's power save off for a transfer, with the end of that kept
+on the phone: =link_boost= and =link_unboost=, called by =install.sh= and =pull.sh=. /Current/ is
+what holds; /Measured on the Moto Z2 (2026-12-08)/ has the runs it rests on.
+
+* Current (2026-12-08, link_boost in install.sh and pull.sh)
+
+With the screen off Android puts Wi-Fi in power save: on the Moto Z2 a pull fell from about 7 MB/s
+to about 1 MB/s on the same 5 GHz access point (2026-11-11, =link.sh='s header). A phone that has
+been idle a while is slower still to start: 4 MB took 5.2 s after ten minutes, against 0.7 s
+straight after another transfer; and once, after about seven minutes, a 4 MB pull took 260 s and an
+install of 13 MB about five minutes, past =install.sh='s =timeout 300= (which said status 124 while
+the phone finished the install by itself). Android's =cmd wifi force-hi-perf-mode enabled= turns the
+power save off, as root, screen or no screen: the same cold pull took 1.4 s with it.
+
+=link_boost SECONDS= does that for a transfer, in one adb call. On the phone it takes a kernel wake
+lock that the kernel drops by itself 60 s after SECONDS (=/sys/power/wake_lock=, =name timeout_ns=),
+turns hi-perf mode on, and starts a timer in a session of its own (=setsid -d=) that after SECONDS
+turns hi-perf mode off, lets the wake lock go and writes =adb_loop: link boost ended after N s= to
+the phone's logcat. Its process id is in =/data/local/tmp/adb_loop_link.pid=, so that a second call
+replaces the timer and =link_unboost= ends it at once. =install.sh= boosts for 360 s around
+=adb install= (its =timeout 300= and a margin) and ends it when that returns; =pull.sh= boosts for
+600 s before its first line about the link, its monitor renews the 600 s every 5 minutes while the
+pull runs, and the boost ends with the pull. The link line says =power save off (boost)= while one
+runs, and the hint to turn the screen on goes.
+
+Hi-perf mode has no time limit of its own (=cmd wifi help= has only =enabled|disabled= for it), so
+the limit has to come from elsewhere. A timer on the phone alone is not enough: a shell's =sleep=
+counts only while the CPU is awake, and the phone suspends between wake-ups (a =sleep 900= started
+at 11:16:47 was still running at 11:43). The wake lock keeps the CPU up for the timer's length, so
+the timer ends on time; and the kernel ends the lock by itself even when nothing else is left to.
+The one gap: a timer killed early leaves hi-perf mode on until something turns it off or the phone
+restarts, which also clears it.
+
+Not the screen instead: a wake-up (=input keyevent KEYCODE_WAKEUP=) lasts 10 s on the lock screen,
+which overrides the phone's own 30-minute timeout (=dumpsys power=:
+~mUserActivityTimeoutOverrideFromWindowManager=10000~), and keeping it on means a key every few
+seconds and the screen's power. Not an app's Wi-Fi lock either, which Android would release with the
+app's process: that needs code in an app, and the high-performance lock is documented as having no
+effect from Android 14 (not checked here).
+
+Two jobs' boosts are one on the phone: the second replaces the first's timer, and the first's end
+ends both, so the second's transfer goes on in power save. It needs adb as root on the phone
+(LineageOS's rooted debugging); without it, or without hi-perf mode, it says so in one line and the
+transfer runs as before. The emulator and ~ADB_LOOP_BOOST=0~ get none.
+
+** TODO Whether the boost prevents the stall
+
+The 260-s pull and the five-minute install came after the phone had been idle for some minutes, but
+two runs of ten idle minutes each did not bring the stall back, with hi-perf mode on or off. Whether
+the boost prevents it is not known: the installs' times (=install took N s=) and the pulls' rates
+(=pull.sh='s summary and status file) with the boost will say.
+
+* Measured on the Moto Z2 (2026-12-08)
+
+LineageOS 22.2 (Android 15), adb over the LAN as root, 5 GHz at -35 to -37 dBm, on battery. Each
+pull is the first 4 MB of an APK through =adb exec-out dd=, with the screen off
+(=dumpsys deviceidle=: ~mScreenOn=false~, ~mLightState=IDLE~ where it says).
+
+| When (UTC)  | Hi-perf | Before it                              | 4 MB      |
+|-------------+---------+----------------------------------------+-----------|
+| 11:09:54    | off     | about 7 minutes idle after an install  | 260.6 s   |
+| 11:14:14    | off     | the pull above                         | 0.7 s     |
+| 11:14:15–16 | on      | the pull above                         | 0.7–0.8 s |
+| 11:14:18    | off     | the pulls above                        | 0.7 s     |
+| 11:55:15    | off     | 10 minutes idle                        | 5.2 s     |
+| 12:05:17    | on      | 10 minutes idle, hi-perf on throughout | 1.4 s     |
+
+A command's round trip (=adb shell true=, =pm path=) after ten minutes idle was 0.1–0.2 s with
+hi-perf on or off. Earlier the same day, with the phone asleep, short queries ran past a 20-s
+timeout, and the install of 11:01 took 78 s for 10 MB that differed.
+
+The pieces of =link_boost=, tried on the phone the same day: a wake lock written with a 30-s timeout
+listed in =/sys/power/wake_lock= and gone 35 s later; a timer started with =setsid -d= returned
+=adb shell= at once (0.3 s) and logged after its 5 s, where one started with plain =setsid= kept
+=adb shell= waiting while it ran; a =sleep 900= without a wake lock was still running 27 minutes
+after it started.
