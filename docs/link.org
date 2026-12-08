@@ -78,3 +78,8 @@ listed in =/sys/power/wake_lock= and gone 35 s later; a timer started with =sets
 =adb shell= at once (0.3 s) and logged after its 5 s, where one started with plain =setsid= kept
 =adb shell= waiting while it ran; a =sleep 900= without a wake lock was still running 27 minutes
 after it started.
+
+The first install through the boost, bsfc_mapper's =loop/install.sh= at 13:33 UTC with adb_loop
+30f47be (=v0.23.0-118-2d4c236=): 13 MB that differed (0.43 % of the APK equal), "install took 4 s",
+against 78 s for 10 MB at 11:01 and about five minutes for 13 MB at 10:47 without it; afterwards no
+wake lock left and no timer's pid file.
