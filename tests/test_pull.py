@@ -303,8 +303,22 @@ class Mirror(PullCase):
         self.have("Logs/old.csv", b"x" * 300000)
         r = self.ok(KEEP="")
         self.assertTrue(os.path.exists(os.path.join(self.phone, "Logs", "old.csv")))
-        self.assertIn("kept on the phone: Logs/old.csv", r.stderr)
+        self.assertIn("kept on the phone: Logs/old.csv (its bytes differ from the copy here", r.stderr)
         self.assertIn("pruned 0 files", r.stdout)
+
+    def test_a_file_whose_hash_did_not_come_is_kept_as_not_compared_and_pruned_the_next_time(self):
+        # 2026-12-13: files the same here and on the phone were said to be "missing or differ" when their hash call failed
+        body = self.put("Logs/old.csv", days=30)
+        self.have("Logs/old.csv", body)
+        with open(self.hash_fails, "w") as f:
+            f.write("1")
+        r = self.ok(KEEP="")
+        self.assertTrue(os.path.exists(os.path.join(self.phone, "Logs", "old.csv")))
+        self.assertIn("kept on the phone: Logs/old.csv (the phone's hash did not come", r.stderr)
+        self.assertNotIn("differ", r.stderr)
+        r = self.ok(KEEP="")
+        self.assertFalse(os.path.exists(os.path.join(self.phone, "Logs", "old.csv")))
+        self.assertIn("pruned 1 files", r.stdout)
 
     def link(self, name, data=None):
         """the copy of name here as a symlink, as git-annex's locked files are: to a file holding data, or to nothing"""
@@ -341,6 +355,7 @@ class Mirror(PullCase):
         self.assertTrue(os.path.islink(path))
         self.assertFalse(os.path.exists(path))
         self.assertTrue(os.path.exists(os.path.join(self.phone, "Logs", "old.csv")))
+        self.assertIn("kept on the phone: Logs/old.csv (the copy here is a symlink to nothing", r.stderr)
         self.assertIn("pruned 0 files", r.stdout)
 
     def prune_calls(self):

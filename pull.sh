@@ -632,10 +632,17 @@ prune_phone() {
     [ -n "$pull_rel" ] && [ -n "$pull_size" ] || continue
     pull_prunable_kind "$pull_rel" "$pull_size" || continue
     copy="$pull_dest/$pull_rel"
-    if [ -f "$copy" ] && [ "$(stat -L -c %s "$copy")" -eq "$pull_size" ]; then
+    p_here=$(stat -L -c %s "$copy" 2>/dev/null)
+    if [ -L "$copy" ] && [ ! -e "$copy" ]; then
+      echo "kept on the phone: $pull_rel (the copy here is a symlink to nothing, an annexed file whose content is" \
+        "not here)" >&2
+    elif [ ! -f "$copy" ] || [ -z "$p_here" ]; then
+      echo "kept on the phone: $pull_rel (no copy here: pull again)" >&2
+    elif [ "$p_here" -eq "$pull_size" ]; then
       printf '0 %s %s\n' "$pull_size" "$pull_rel" >> "$p_tmp/plan"
     else
-      echo "kept on the phone: $pull_rel (the copy here is missing or differs: move it aside and pull again)" >&2
+      echo "kept on the phone: $pull_rel ($p_here bytes here, $pull_size on the phone: move the copy aside and pull" \
+        "again)" >&2
     fi
   done 3<<EOF
 $old
@@ -656,13 +663,23 @@ EOF
       echo "the phone's hashes came for $p_got of them; the rest stay on the phone" >&2
     # here: "md5  rel" for each candidate, by one md5sum over all of them
     cut -d' ' -f3- "$p_tmp/plan" | (cd "$pull_dest" && tr '\n' '\0' | xargs -0 md5sum --) > "$p_tmp/here" 2>/dev/null
-    # held: the candidates whose two hashes agree, as "size rel"; the rest said as kept
+    # held: the candidates whose two hashes agree, as "size rel"; the rest said as kept, "why rel": the phone's hash did
+    # not come (the call failed or was cut short: nothing is wrong with either copy), the copy here could not be read,
+    # or the two differ
     awk 'FILENAME == ARGV[1] { if ($1 == "phone") { m = $2; sub(/^phone [^ ]* /, ""); ph[$0] = m }; next }
          FILENAME == ARGV[2] { m = $1; sub(/^[^ ]*  /, ""); hh[$0] = m; next }
-         { s = $2; sub(/^0 [^ ]* /, ""); if (($0 in ph) && ($0 in hh) && ph[$0] == hh[$0]) print s, $0
-           else print $0 > "/dev/stderr" }' "$p_tmp/phone" "$p_tmp/here" "$p_tmp/plan" > "$p_tmp/held" 2> "$p_tmp/kept"
-    while IFS= read -r pull_rel; do
-      echo "kept on the phone: $pull_rel (the copy here is missing or differs: move it aside and pull again)" >&2
+         { s = $2; sub(/^0 [^ ]* /, "")
+           if (!($0 in ph)) print "nohash", $0 > "/dev/stderr"
+           else if (!($0 in hh)) print "unread", $0 > "/dev/stderr"
+           else if (ph[$0] != hh[$0]) print "differs", $0 > "/dev/stderr"
+           else print s, $0 }' "$p_tmp/phone" "$p_tmp/here" "$p_tmp/plan" > "$p_tmp/held" 2> "$p_tmp/kept"
+    while read -r p_why pull_rel; do
+      case "$p_why" in
+        nohash) p_why="the phone's hash did not come, so it was not compared: prune again" ;;
+        unread) p_why="the copy here could not be read" ;;
+        *) p_why="its bytes differ from the copy here: move the copy aside and pull again" ;;
+      esac
+      echo "kept on the phone: $pull_rel ($p_why)" >&2
     done < "$p_tmp/kept"
     # the deletions, in calls of up to STREAM_PLAN_BYTES of names; the phone says each file it removed
     cut -d' ' -f2- "$p_tmp/held" | split -C "$stream_plan_bytes" - "$p_tmp/rm."
