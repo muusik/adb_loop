@@ -1,3 +1,5 @@
 #!/bin/sh
-# The lines this commit adds to .org files stay within the fill column (README /Org line width/).
-exec ./org_width.sh
+# doc_tree's pre-commit (external/doc_tree, README /The pre-commit hook/), then this project's own checks.
+h=external/doc_tree/hooks/pre-commit
+[ -x "$h" ] || { echo "pre-commit: external/doc_tree is not checked out" >&2; exit 0; }
+"$h" || exit
