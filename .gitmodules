@@ -1,0 +1,3 @@
+[submodule "external/doc_tree"]
+	path = external/doc_tree
+	url = https://kood.tarkvaria.com/tarkvaria/doc_tree.git
