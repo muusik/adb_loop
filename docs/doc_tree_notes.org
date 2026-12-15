@@ -1,0 +1,8 @@
+#+TITLE: doc_tree notes
+
+- 2026-12-15 /Budgets/: the preamble plus first heading limit of 30 lines could not be met by
+  `split` (it refuses the preamble), so the preamble was split by hand with snapshot and `verify
+  --split`; and the README has no sentence in its preamble saying which branch to open for what,
+  since adding one would reword text.
+- 2026-12-15 /Anchors/: `doc_tree.sh anchor --at` takes 30 s to minutes a call under load (19 calls
+  took about an hour); a batch form would help.

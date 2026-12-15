@@ -5,11 +5,26 @@ How a development loop reaches an Android phone over adb and moves files to and 
 app wrote, installing a build. What a project does with those files stays in that project.
 
 * The scripts
+:PROPERTIES:
+:CUSTOM_ID: the-scripts
+:DOCS:     9
+:END:
 
 The scripts move here one at a time from the projects that use it: android_imu, bsfc_mapper,
 sign_reader and squiggle_snap. So far:
 
 ** What each script does
+:PROPERTIES:
+:CUSTOM_ID: what-each-script-does
+:ANCHOR:   [[file:where.sh::runs_in() {]] i=a0739879
+:ANCHOR+:  [[file:phone.sh::phone_reach() {]] i=f44fde7e
+:ANCHOR+:  [[file:pull.sh::pull_all() {]] i=73a2debb
+:ANCHOR+:  [[file:stream.sh::stream_verify() {]] i=8f6a111e
+:ANCHOR+:  [[file:link.sh::link_boost() {]] i=14620534
+:ANCHOR+:  [[file:install.sh::install_apk() {]] i=ad31199c
+:ANCHOR+:  [[file:lease.sh::lease_take() {]] i=fbdef365
+:DOCS:     9
+:END:
 
 - =where.sh= :: =runs_in=, the one line that says and enforces where a script runs, and the listing
   of a project's scripts by place.
@@ -38,18 +53,36 @@ sign_reader and squiggle_snap. So far:
   device's (=phone=, or =emulator= for an emulator) while it installs.
 
 ** Where the rest is written
+:PROPERTIES:
+:CUSTOM_ID: where-the-rest-is-written
+:DOCS:     9
+:END:
 
 Where a pull lands, the same rule for every project: =docs/data-dirs.org=, with its plan.
 
 What a project's =loop/= scripts are called, the words they take and their exit codes, the same in
 every project (=build.sh= builds, =install.sh= installs, =pull.sh= pulls): =docs/loop-scripts.org=.
 
+*** TODO The app's finished logs in git-annex
+:PROPERTIES:
+:CUSTOM_ID: annex-logs
+:DOCS:     9
+:END:
+
 A plan, not built: the app's finished logs in git-annex, with the phone as an =adb= special remote
 and two copies off the phone before a log leaves it (=docs/annex.org=).
 
 * Using it
+:PROPERTIES:
+:CUSTOM_ID: using-it
+:DOCS:     9
+:END:
 
 ** Adding it as a submodule
+:PROPERTIES:
+:CUSTOM_ID: adding-as-submodule
+:DOCS:     9
+:END:
 
 A project adds it as a submodule at =external/adb_loop=, by its https address so that a clone needs
 no key:
@@ -59,6 +92,10 @@ git submodule add https://github.com/muusik/adb_loop.git external/adb_loop
 #+end_src
 
 ** The library check in loop/project.sh
+:PROPERTIES:
+:CUSTOM_ID: library-check
+:DOCS:     9
+:END:
 
 The project also keeps a =loop/project.sh=, which its scripts source first. It holds the project's
 settings and checks that the library is the commit the project records. The check has to be in the
@@ -72,6 +109,10 @@ project, since the library is what may be missing or old:
 | Anything else (diverged, behind with changes, ...) | stops and says why, with exit 2     |
 
 ** Submodule settings on each machine
+:PROPERTIES:
+:CUSTOM_ID: submodule-settings
+:DOCS:     9
+:END:
 
 A plain =git pull= that moves a submodule leaves its files old, and =git status= then reads
 =modified: external/adb_loop (new commits)= as if someone had advanced it on purpose. A
@@ -84,6 +125,12 @@ git config push.recurseSubmodules check
 #+end_src
 
 ** Settings and the scripts' first lines
+:PROPERTIES:
+:CUSTOM_ID: project-settings
+:ANCHOR:   [[file:phone.sh::phone_reach() {]] i=f44fde7e
+:ANCHOR+:  [[file:install.sh::install_apk() {]] i=ad31199c
+:DOCS:     9
+:END:
 
 Its settings and the scripts' first lines:
 
@@ -115,6 +162,12 @@ adb shell ls /sdcard
 #+end_src
 
 ** What a pull sets
+:PROPERTIES:
+:CUSTOM_ID: what-a-pull-sets
+:ANCHOR:   [[file:pull.sh::pull_resolve_dest() {]] i=36d555d7
+:ANCHOR+:  [[file:pull.sh::pull_all() {]] i=73a2debb
+:DOCS:     9
+:END:
 
 A pull sets =pull_remote=, redefines the =pull_*= rules that =pull.sh= lists for its own files, and
 calls =phone_reach=, =pull_ask_gzip=, =pull_all= and, unless told to keep, =prune_phone=. The files
@@ -126,6 +179,11 @@ is the host's: in the container a pull into a directory that no mount from the h
 exit 2 before it fetches or prunes anything (docs/data-dirs.org).
 
 ** Leases
+:PROPERTIES:
+:CUSTOM_ID: leases
+:ANCHOR:   [[file:lease.sh::lease_take() {]] i=fbdef365
+:DOCS:     9
+:END:
 
 A part of a script that must not overlap another job's (a build into a shared cache, the phone, the
 emulator) holds a lease: =lease_take NAME= waits for it (up to 600 s, exit 75 after) and
@@ -134,6 +192,12 @@ taken again by the scripts it starts (=BL_LEASES_HELD=), so a build script that 
 it checks the phone and installs calls =install_apk= under it.
 
 ** An install
+:PROPERTIES:
+:CUSTOM_ID: an-install
+:ANCHOR:   [[file:install.sh::install_apk() {]] i=ad31199c
+:ANCHOR+:  [[file:install.sh::install_before_clear() {]] i=277e15fb
+:DOCS:     9
+:END:
 
 An install reaches the phone, then calls =install_apk APK LABEL=, with =am start= extras after them
 for the app's restart. It returns 3 when the phone's copy is signed by another key: whether to
@@ -141,6 +205,11 @@ uninstall, which deletes the app's data, is the project's decision. =install_bef
 project to redefine, runs before the logcat is cleared.
 
 ** The order check
+:PROPERTIES:
+:CUSTOM_ID: order-check
+:ANCHOR:   [[file:install.sh::install_in_order() {]] i=cbeb379d
+:DOCS:     9
+:END:
 
 With =adb_loop_repo= and a label file it first checks the order: it returns 4, installing nothing,
 when the build on the phone has commits that this one lacks and that a branch still holds (work that
@@ -151,6 +220,12 @@ commit here is said and installed. Set to =yes=, =adb_loop_install_older= instal
 purpose.
 
 ** Where a script runs
+:PROPERTIES:
+:CUSTOM_ID: where-a-script-runs
+:ANCHOR:   [[file:where.sh::runs_in() {]] i=a0739879
+:ANCHOR+:  [[file:where.sh::in_container() {]] i=c47a81b3
+:DOCS:     9
+:END:
 
 A script sources these before it changes directory, since =$0= is how it finds its checkout.
 
@@ -166,6 +241,12 @@ With neither, a script declared =adb_client= only needs adb on the =PATH=. ~ADB_
 makes a machine that has a launcher use its own adb.
 
 * Watching a pull
+:PROPERTIES:
+:CUSTOM_ID: watching-a-pull
+:ANCHOR:   [[file:pull.sh::pull_monitor_loop() {]] i=b1b247f4
+:ANCHOR+:  [[file:link.sh::link_summary() {]] i=7c97479e
+:DOCS:     9
+:END:
 
 A pull says the link first, with a hint for whatever slows it (the screen off: on a Moto Z2 over the
 LAN that was ~7 MB/s down to ~1 MB/s), and again whenever it changes. On a terminal two lines under
@@ -185,6 +266,10 @@ adb call of about half a second, every 15 s); a project names its pull with =pul
 the package in =pull_remote=).
 
 * Org line width
+:PROPERTIES:
+:CUSTOM_ID: org-line-width
+:DOCS:     9
+:END:
 
 The check that kept a project's Org prose within its fill column, =org_width.sh=, is doc_tree's now:
 =hooks/org_width.sh=, run by =hooks/pre-commit= in every repository that includes doc_tree
@@ -192,6 +277,10 @@ The check that kept a project's Org prose within its fill column, =org_width.sh=
 =external/doc_tree=.
 
 * Tests
+:PROPERTIES:
+:CUSTOM_ID: tests
+:DOCS:     9
+:END:
 
 python3 unittest over a stub adb, with no phone and nothing to install:
 
@@ -200,5 +289,9 @@ python3 -m unittest discover -s tests
 #+end_src
 
 * License
+:PROPERTIES:
+:CUSTOM_ID: license
+:DOCS:     9
+:END:
 
 MIT; see =LICENSE=.
