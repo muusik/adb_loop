@@ -17,12 +17,25 @@ timeout() { command timeout --foreground "$@"; }
 # Whether a shell opens on this address. Not get-state, which says "device" while a restarted adbd still closes what is
 # opened; and adb connect says "failed to connect" with status 0, and hangs for minutes on an address with no route. A
 # shell reads its standard input, which in a while-read loop is the rest of the list.
+#
+# A Wi-Fi drop leaves adb its dead connection: it still lists the phone as "device", connect says "already connected
+# to" and makes no new one, and every shell hangs to its limit, so a pull that waited for the phone gave up while the
+# phone was back (2026-12-16; through a relay that stopped forwarding what was open: 15 tries failed, and disconnect
+# then connect answered at once). So a shell that fails over a connection adb already had drops that connection, and
+# a new one is made and tried, once.
 phone_answers() {
   case "$1" in
-    *:*) timeout 5 adb connect "$1" >/dev/null 2>&1 ;;
+    *:*) ;;
+    *) phone_shell "$1"; return ;;
   esac
-  timeout 10 adb -s "$1" shell true </dev/null >/dev/null 2>&1
+  phone_said=$(timeout 5 adb connect "$1" </dev/null 2>&1)
+  phone_shell "$1" && return 0
+  case "$phone_said" in *"already connected"*) ;; *) return 1 ;; esac
+  timeout 5 adb disconnect "$1" </dev/null >/dev/null 2>&1
+  timeout 10 adb connect "$1" </dev/null >/dev/null 2>&1
+  phone_shell "$1"
 }
+phone_shell() { timeout 10 adb -s "$1" shell true </dev/null >/dev/null 2>&1; }
 
 # Points ANDROID_SERIAL at the first address that answers, one try each; phone_tried lists them for the message when none
 # does.

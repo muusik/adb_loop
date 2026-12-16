@@ -10,15 +10,21 @@ from stub_adb import StubAdb
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 # Answers on the addresses in $UP, after $DOWN shells have failed. get-state says "device" whatever the shell does, as
-# after an adbd restart. A shell eats its standard input, as the real one does.
+# after an adbd restart. A shell eats its standard input, as the real one does. With $STALE, adb holds a dead
+# connection, as after a Wi-Fi drop: connect says "already connected" and every shell fails, until a disconnect.
 BODY = r"""
 serial=
 [ "$1" = -s ] && { serial=$2; shift 2; }
 case "$1" in
-  connect) echo "failed to connect" ;;
+  connect)
+    if [ -n "$STALE" ] && [ ! -e "$STALE" ]; then echo "already connected to $2"
+    elif [ -n "$STALE" ]; then echo "connected to $2"
+    else echo "failed to connect"; fi ;;
+  disconnect) [ -z "$STALE" ] || : > "$STALE"; echo "disconnected $2" ;;
   get-state) echo device ;;
   shell)
     [ -t 0 ] || cat > /dev/null
+    [ -z "$STALE" ] || [ -e "$STALE" ] || exit 1
     failed=$(cat "$COUNT" 2>/dev/null || echo 0)
     if [ "$failed" -lt "${DOWN:-0}" ]; then echo $((failed + 1)) > "$COUNT"; exit 1; fi
     if [ -z "$serial" ]; then [ "$UP" = any ]; exit; fi
@@ -37,7 +43,7 @@ class Phone(unittest.TestCase):
         self.marker = os.path.join(self.top, "marker")
         open(self.marker, "w").close()
 
-    def run_it(self, code, container=True, up="", down=0, address="", default="lan:5555", stdin=None):
+    def run_it(self, code, container=True, up="", down=0, address="", default="lan:5555", stdin=None, stale=False):
         script = os.path.join(self.top, "s.sh")
         with open(script, "w") as f:
             f.write('adb_loop_path=%s\nadb_loop_address=%s\nadb_loop_default=%s\nadb_loop_last_address=%s\n'
@@ -45,7 +51,8 @@ class Phone(unittest.TestCase):
         env = self.stub.env()
         env.pop("ANDROID_SERIAL", None)
         env.update(ADB_LOOP_CONTAINER_MARKERS=self.marker if container else "/nonexistent/marker", UP=up,
-                   DOWN=str(down), COUNT=os.path.join(self.top, "count"))
+                   DOWN=str(down), COUNT=os.path.join(self.top, "count"),
+                   STALE=os.path.join(self.top, "dropped") if stale else "")
         return subprocess.run(["sh", script], env=env, capture_output=True, text=True, input=stdin, timeout=60)
 
     def reach(self, **kw):
@@ -112,6 +119,17 @@ class Phone(unittest.TestCase):
     def test_waits_for_a_link_to_come_back(self):
         r = self.run_it('phone_wait 3 && echo "at $ANDROID_SERIAL"', up="lan:5555", down=2)
         self.assertEqual(r.stdout, "at lan:5555\n", r.stderr)
+
+    def test_a_dead_connection_adb_kept_is_dropped_and_made_again(self):
+        r = self.reach(up="lan:5555", stale=True)
+        self.assertEqual((r.returncode, r.stdout), (0, "at lan:5555\n"), r.stderr)
+        self.assertEqual(self.stub.calls(), ["connect lan:5555", "-s lan:5555 shell true", "disconnect lan:5555",
+                                             "connect lan:5555", "-s lan:5555 shell true"])
+
+    def test_a_shell_failing_on_a_new_connection_is_not_tried_again(self):
+        r = self.run_it("phone_wait 1 || echo none", up="")
+        self.assertEqual(r.stdout, "none\n")
+        self.assertEqual(self.stub.calls(), ["connect lan:5555", "-s lan:5555 shell true"])
 
     def test_gives_up_after_its_tries(self):
         r = self.run_it("phone_wait 2 || echo gave up", up="lan:5555", down=5)
