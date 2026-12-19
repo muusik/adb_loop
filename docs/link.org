@@ -54,6 +54,33 @@ two runs of ten idle minutes each did not bring the stall back, with hi-perf mod
 the boost prevents it is not known: the installs' times (=install took N s=) and the pulls' rates
 (=pull.sh='s summary and status file) with the boost will say.
 
+** The phone answers first
+:PROPERTIES:
+:CUSTOM_ID: boost-waits-for-the-phone
+:ANCHOR:   [[file:../link.sh::link_boost_call() {]] i=0cc0af13 b=fc034753
+:DOCS:     10
+:END:
+:HISTORY:
+- 2026-12-19: the wait before the boost, after a pull whose boost ran out on the stall of a sleeping
+  phone; before it, one call of 20 s, and its failure said only that the phone did not answer.
+:END:
+
+A sleeping phone's link can stall for longer than the boost's own limit before its first answer. On
+the Moto Z2 on 2026-12-19, in light doze with the screen off since 11:16 UTC (=dumpsys deviceidle=:
+~mLightState=IDLE~), bsfc_mapper's pull at 11:29 said "the phone did not answer the link boost": its
+=timeout 20= had counted the stall, not the boost. Its gzip and hash calls then stalled to the 60-s
+watchdog, and the pass fetched nothing until the screen came on. A quarter of an hour later a plain
+=adb shell echo= in the same state took over 30 s, and the next ones 60–460 ms; once more, after
+three quiet minutes, it answered in 0.3 s, so the stall does not come with every quiet spell.
+
+So =link_boost_call= first waits for a plain =adb shell true= to answer, in tries of
+=link_boost_try= (10 s) for up to =link_boost_wait= (60 s), and only then sends the boost with its
+own =link_boost_limit= (20 s). It waits only while a try runs into its limit: a shell that fails at
+once (adb with no connection) ends the wait, so a phone that has gone costs no minute. The line it
+prints says which it was: the phone did not answer adb for N s, adb's shell failed (its exit), the
+boost took over its limit, or the boost's adb call failed (its exit); and after a wait of 5 s or
+more, the boost's line adds when the phone answered.
+
 * Measured on the Moto Z2 (2026-12-08)
 
 LineageOS 22.2 (Android 15), adb over the LAN as root, 5 GHz at -35 to -37 dBm, on battery. Each

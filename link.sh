@@ -189,24 +189,60 @@ setsid -d sh -c "echo \$\$ > $f; sleep $1; cmd wifi force-hi-perf-mode disabled 
 echo $! > "$f"
 echo "boost: on $1 $w"'
 
+# A sleeping phone's link can stall for half a minute and more before its first answer (the Moto Z2 in light doze with
+# the screen off, 2026-12-19: a plain adb shell echo over 30 s, the next ones under half a second), and the boost's own
+# 20 s then ran out before the script reached the phone. So the phone first answers a plain shell, tries of
+# link_boost_try s for up to link_boost_wait s while they run into their limit (a shell that fails at once, adb with no
+# connection, is not tried again), and only then the boost has its link_boost_limit s. Sets link_boost_out to the
+# script's line, or "wait: SECONDS" when the phone did not answer, "shell: STATUS" when the plain shell failed, or
+# "adb: STATUS LINE" when the boost's call failed (124: over the limit); and link_boost_waited to the seconds before the
+# phone answered.
+link_boost_try=10
+link_boost_wait=60
+link_boost_limit=20
 link_boost_call() {
-  timeout 20 adb shell "sh -c '$link_boost_script' adb_loop_boost $1 $link_boost_name $link_boost_dir $link_boost_sys" \
-    </dev/null 2>/dev/null | tr -d '\r'
+  link_boost_t0=$(date +%s)
+  while :; do
+    timeout "$link_boost_try" adb shell true </dev/null >/dev/null 2>&1
+    link_boost_rc=$?
+    link_boost_waited=$(($(date +%s) - link_boost_t0))
+    [ "$link_boost_rc" -ne 0 ] || break
+    [ "$link_boost_rc" -eq 124 ] || { link_boost_out="shell: $link_boost_rc"; return 0; }
+    [ "$link_boost_waited" -lt "$link_boost_wait" ] || { link_boost_out="wait: $link_boost_waited"; return 0; }
+  done
+  link_boost_said=$(timeout "$link_boost_limit" adb shell \
+    "sh -c '$link_boost_script' adb_loop_boost $1 $link_boost_name $link_boost_dir $link_boost_sys" \
+    </dev/null 2>/dev/null)
+  link_boost_rc=$?
+  link_boost_said=$(printf '%s\n' "$link_boost_said" | tr -d '\r' | head -n 1)
+  case "$link_boost_rc:$link_boost_said" in
+    "0:boost: "*) link_boost_out=$link_boost_said ;;
+    *) link_boost_out="adb: $link_boost_rc $link_boost_said" ;;
+  esac
 }
 
 # link_boost SECONDS [quiet]: says what it did, one line, unless quiet; link_boosted is yes when it is on
 link_boost() {
   [ "${ADB_LOOP_BOOST:-1}" != 0 ] || return 0
   case "${ANDROID_SERIAL:-}" in emulator-*) return 0 ;; esac
-  link_boost_out=$(link_boost_call "$1")
+  link_boost_call "$1"
   case "$link_boost_out" in "boost: on"*) link_boosted=yes ;; *) link_boosted= ;; esac
+  link_boost_late=
+  [ "${link_boost_waited:-0}" -lt 5 ] || link_boost_late="; the phone answered after $link_boost_waited s"
   [ "${2:-}" != quiet ] || return 0
   case "$link_boost_out" in
-    "boost: on "*" lock") echo "Wi-Fi's power save off on the phone for up to $1 s (link boost)" ;;
+    "boost: on "*" lock") echo "Wi-Fi's power save off on the phone for up to $1 s (link boost$link_boost_late)" ;;
     "boost: on "*) echo "Wi-Fi's power save off on the phone for up to $1 s, without a wake lock: its end may come late" ;;
     "boost: not root") echo "Wi-Fi's power save left as it is: adb is not root on the phone" ;;
     "boost: no hi-perf mode") echo "Wi-Fi's power save left as it is: the phone has no cmd wifi force-hi-perf-mode" ;;
-    *) echo "Wi-Fi's power save left as it is: the phone did not answer the link boost" ;;
+    "wait: "*) echo "Wi-Fi's power save left as it is: the phone did not answer adb for ${link_boost_out#wait: } s" ;;
+    "shell: "*) echo "Wi-Fi's power save left as it is: adb's shell to the phone failed" \
+                     "(exit ${link_boost_out#shell: })" ;;
+    "adb: 124 "*) echo "Wi-Fi's power save left as it is: the phone answered, then the link boost took over" \
+                       "$link_boost_limit s" ;;
+    "adb: "*) echo "Wi-Fi's power save left as it is: the link boost's adb call failed" \
+                   "(exit ${link_boost_out#adb: })" ;;
+    *) echo "Wi-Fi's power save left as it is: the phone did not answer the link boost ($link_boost_out)" ;;
   esac
 }
 
@@ -214,7 +250,8 @@ link_boost() {
 link_unboost() {
   [ "${link_boosted:-}" = yes ] || return 0
   link_boosted=
-  case "$(link_boost_call 0)" in
+  link_boost_call 0
+  case "$link_boost_out" in
     "boost: off") ;;
     *) echo "the link boost did not answer its end: the phone's timer ends it" ;;
   esac

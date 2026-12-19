@@ -106,10 +106,13 @@ class PhoneSide(unittest.TestCase):
 
 
 class HostSide(unittest.TestCase):
-    def run_it(self, code, answer="", serial="lan:5555", **env_extra):
+    def run_it(self, code, answer="", serial="lan:5555", body=None, **env_extra):
         top = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, top)
-        stub = StubAdb(top, 'cat > /dev/null 2>&1 </dev/null\nprintf "%%s\\n" %s' % answer if answer else "")
+        if body is None:
+            body = 'cat > /dev/null 2>&1 </dev/null\nprintf "%%s\\n" %s' % answer if answer else ""
+        stub = StubAdb(top, body.replace("$TOP", top))
+        self.shells = lambda: [c for c in stub.calls() if c == "shell true"]
         env = stub.env()
         env.pop("ADB_LOOP_BOOST", None)
         env["ANDROID_SERIAL"] = serial
@@ -142,6 +145,53 @@ class HostSide(unittest.TestCase):
         for serial, extra in (("emulator-5554", {}), ("lan:5555", {"ADB_LOOP_BOOST": "0"})):
             r, calls = self.run_it("link_boost 360; link_unboost", answer="'boost: on 360 lock'", serial=serial, **extra)
             self.assertEqual((r.stdout, calls), ("", []))
+
+    # a phone whose plain shells hang (killed by the try's limit) for its first SILENT calls, then answer; the boost
+    # then says BOOST, or hangs when BOOST is "hang"
+    @staticmethod
+    def sleeper(silent, boost="printf 'boost: on 360 lock\\n'"):
+        if boost == "hang":
+            boost = "exec sleep 5"
+        return ('if [ "$*" = "shell true" ]; then\n'
+                '  n=$(cat "$TOP/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$TOP/n"\n'
+                '  [ "$n" -ge %d ] || exec sleep 5\n'
+                '  exit 0\n'
+                'fi\n%s' % (silent, boost))
+
+    def test_waits_for_a_silent_phone_before_its_limit(self):
+        # 2026-12-19: the first shell to the sleeping phone took over 30 s, the boost's 20 s ran out on it
+        r, calls = self.run_it("link_boost_try=1; link_boost_wait=30; link_boost 360\n"
+                               "echo \"waited=$link_boost_waited\"",
+                               body=self.sleeper(5))
+        lines = r.stdout.splitlines()
+        self.assertRegex(lines[0], r"^Wi-Fi's power save off on the phone for up to 360 s \(link boost; "
+                                   r"the phone answered after \d+ s\)$")
+        self.assertGreaterEqual(int(lines[1].split("=")[1]), 5)
+        self.assertEqual(len(self.shells()), 6)
+        self.assertEqual(len(calls), 1)
+
+    def test_a_phone_that_does_not_answer_gets_no_boost(self):
+        r, calls = self.run_it("link_boost_try=1; link_boost_wait=2; link_boost 360; echo \"boosted=$link_boosted\"",
+                               body=self.sleeper(99))
+        self.assertRegex(r.stdout, r"^Wi-Fi's power save left as it is: the phone did not answer adb for [23] s\n"
+                                   r"boosted=\n$")
+        self.assertEqual(calls, [])
+
+    def test_a_shell_that_fails_at_once_is_not_waited_on(self):
+        r, calls = self.run_it("link_boost 360", body='[ "$*" != "shell true" ] || exit 1\necho boost: on 360 lock')
+        self.assertEqual(r.stdout, "Wi-Fi's power save left as it is: adb's shell to the phone failed (exit 1)\n")
+        self.assertEqual((len(self.shells()), calls), (1, []))
+
+    def test_a_boost_over_its_limit_says_so(self):
+        r, calls = self.run_it("link_boost_limit=1; link_boost 360", body=self.sleeper(0, "hang"))
+        self.assertEqual(r.stdout, "Wi-Fi's power save left as it is: the phone answered, then the link boost took"
+                                   " over 1 s\n")
+        self.assertEqual(len(calls), 1)
+
+    def test_a_failing_adb_call_says_its_exit(self):
+        r, _ = self.run_it("link_boost 360", body=self.sleeper(0, "echo 'error: closed'; exit 1"))
+        self.assertEqual(r.stdout, "Wi-Fi's power save left as it is: the link boost's adb call failed"
+                                   " (exit 1 error: closed)\n")
 
     def test_the_link_line_says_boost(self):
         r, _ = self.run_it('link_read "$(printf "screen: mScreenOn=false\\nsuspendopt: null\\nboost: 4168\\n")"\n'
