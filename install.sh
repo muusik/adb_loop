@@ -11,20 +11,24 @@
 #
 # A project may redefine, after sourcing this:
 #
-#   install_before_clear  called before the phone's logcat is cleared, to keep what the last build logged. Default: nothing
+#   install_before_clear  called before the phone's logcat is cleared, to keep what the last build logged; when it fails,
+#                         the logcat is not cleared. Default: nothing to keep
 #
 # install_apk APK LABEL [EXTRA ...] installs on the phone that ANDROID_SERIAL names (phone_reach or phone_connect first),
 # with adb's --fastdeploy: only the APK's entries that differ from the installed one's cross the link, from Google's
 # platform-tools 36.0.0 (37.0.1 refuses it on an API 35 phone, and Debian's adb installs the whole APK). An install can say
 # success and leave the old build in place (over a VPN, once), so the package's update time is read before and after, and
-# the same time is a failure. Then the logcat is cleared, so that the next dump starts with this build, the label
-# recorded, and the app, which an install ends, started again if it was running, never on a phone where it was closed;
-# EXTRA goes to its am start (--es key value). Returns 0 when installed, 3 when the phone's copy is signed by another key
-# (what to do then, an uninstall that deletes the app's data, is the project's), 4 when the phone's build has work this
-# one lacks (below), 1 for any other failure. It holds the
-# device's lease while it installs (lease.sh: phone, or emulator for an emulator), unless the script holds it already,
-# as one does that checks the phone before it installs. Wi-Fi's power save is off while the APK crosses (link.sh's
-# link_boost, 360 s at most, ended as soon as adb install returns).
+# the same time is a failure. Then the label is recorded, the logcat cleared, so that the next dump starts with this
+# build, and the app, which an install ends, started again if it was running, never on a phone where it was closed;
+# EXTRA goes to its am start (--es key value). The logcat never fails an install: when what was in it could not be kept
+# whole it stays, and a clear that fails is only said. Returns 0 when installed, 3 when the phone's copy is signed by
+# another key (what to do then, an uninstall that deletes the app's data, is the project's), 4 when the phone's build
+# has work this one lacks (below), 1 for any other failure, one of them an app installed whose label could not be
+# recorded (it says so). It holds the device's lease while it installs (lease.sh: phone, or emulator for an emulator),
+# unless the script holds it already, as one does that checks the phone before it installs. Wi-Fi's power save is off
+# until the logcat is done with (link.sh's link_boost, 360 s at most): ended with adb install, it left the logcat's
+# dump to a link that stalled (bsfc_mapper, 2026-12-25: the dump cut short, the logcat cleared all the same, and the
+# label never recorded).
 #
 # Jobs that build in worktrees of their own install beside each other, and one branched before another's work landed
 # would put a build without that work over it (bsfc_mapper, 2026-11-12: a worktree's build replaced the landed one for
@@ -111,15 +115,23 @@ install_apk_held() {
   install_in_order "$install_label" || return
   install_was_running=$(app_pid)
   install_before=$(app_updated)
+  link_boost 360
+  install_apk_boosted
+  install_done=$?
+  link_unboost
+  [ "$install_done" -eq 0 ] && [ -n "$install_was_running" ] || return "$install_done"
+  app_start "$@" && echo "started the app again${1:+ ($*)}"
+}
+
+# The install itself, from the APK's transfer to the logcat, with install_apk_held's variables.
+install_apk_boosted() {
   install_started=$(date +%s)
   install_out=$(mktemp) || return 1
-  link_boost 360
   # the output on the terminal as it comes, and kept for the reason of a failure; the status through a file, since a
   # pipeline's is tee's
   { timeout 300 adb install -r --fastdeploy "$install_file" </dev/null 2>&1; command echo $? > "$install_out.rc"; } |
     tee "$install_out"
   install_rc=$(cat "$install_out.rc" 2>/dev/null || command echo 1)
-  link_unboost
   install_incompatible=no
   grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE "$install_out" && install_incompatible=yes
   rm -f "$install_out" "$install_out.rc"
@@ -138,18 +150,28 @@ install_apk_held() {
     echo "the phone's package was not updated (lastUpdateTime ${install_after:-unreadable}, before ${install_before:-none}): not installed" >&2
     return 1
   fi
-  { install_before_clear; true; } &&
-  timeout 20 adb logcat -c </dev/null || return 1
-  if [ -n "${adb_loop_label_file:-}" ]; then
-    timeout 20 adb shell "echo '$install_label' > '$adb_loop_label_file'" </dev/null || return 1
-  fi
+  # recorded before the logcat, whose dump or clear can run into its limit: the app is on the phone either way
+  install_unrecorded=
   install_phone=${ANDROID_SERIAL:-$(timeout 10 adb get-serialno </dev/null 2>/dev/null)}
+  if [ -n "${adb_loop_label_file:-}" ]; then
+    install_i=0
+    until timeout 20 adb shell "echo '$install_label' > '$adb_loop_label_file'" </dev/null; do
+      install_i=$((install_i + 1))
+      [ $install_i -lt 3 ] || { install_unrecorded="on the phone ($adb_loop_label_file)"; break; }
+      sleep 2
+    done
+  fi
   if [ -n "${adb_loop_install_log:-}" ]; then
-    mkdir -p "$(dirname "$adb_loop_install_log")" &&
-    printf '%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$install_label" "$install_phone" "$install_file" >> "$adb_loop_install_log" ||
-      return 1
+    { mkdir -p "$(dirname "$adb_loop_install_log")" &&
+      printf '%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$install_label" "$install_phone" "$install_file" >> "$adb_loop_install_log"
+    } || install_unrecorded="${install_unrecorded:+$install_unrecorded and }in $adb_loop_install_log"
+  fi
+  if install_before_clear; then
+    timeout 20 adb logcat -c </dev/null ||
+      echo "the phone's logcat was not cleared (status $?): the next dump may start before this build" >&2
+  else
+    echo "the phone's logcat was not kept whole, so it is not cleared: the next dump starts before this build" >&2
   fi
   echo "installed $install_label on ${install_phone:-the phone}"
-  [ -n "$install_was_running" ] || return 0
-  app_start "$@" && echo "started the app again${1:+ ($*)}"
+  [ -z "$install_unrecorded" ] || { echo "but its label was not recorded $install_unrecorded: install again" >&2; return 1; }
 }

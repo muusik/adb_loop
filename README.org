@@ -212,11 +212,18 @@ it checks the phone and installs calls =install_apk= under it.
 :ANCHOR+:  [[file:install.sh::install_before_clear() {]] i=277e15fb
 :DOCS:     9
 :END:
+:HISTORY:
+- 2026-12-25: the label recorded before the logcat is touched, no clear of a logcat not kept whole,
+  and the link boost held until both are through: bsfc_mapper lost most of a drive's lines, and the
+  label of a build it had installed, to a link that stalled once the APK was across.
+:END:
 
 An install reaches the phone, then calls =install_apk APK LABEL=, with =am start= extras after them
 for the app's restart. It returns 3 when the phone's copy is signed by another key: whether to
 uninstall, which deletes the app's data, is the project's decision. =install_before_clear=, for a
-project to redefine, runs before the logcat is cleared.
+project to redefine, keeps what the last build logged: it runs before the logcat is cleared, and
+when it fails, the logcat is not cleared. The build's label is recorded before either, and neither
+fails the install, since the app is on the phone by then.
 
 ** The order check
 :PROPERTIES:

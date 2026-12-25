@@ -12,7 +12,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PACKAGE = "com.example.app"
 # $STATE holds the files: running (the app's pid), updated (lastUpdateTime), label (the label file on the phone),
 # logcat (cleared or not). An install moves the update time on, unless $STALE (says success, leaves the old build) or
-# $INCOMPATIBLE. With $DROP, that many update-time readings after the install answer nothing. A shell eats its standard
+# $INCOMPATIBLE. $CLEAR_FAILS: logcat -c clears nothing and exits with timeout's 124; $LABEL_FAILS: that many writes of
+# the label fail. order holds what the phone was asked after the install, in order. With $DROP, that many update-time readings after the install answer nothing. A shell eats its standard
 # input, as the real one does.
 BODY = r"""
 [ "$1" = -s ] && shift 2
@@ -25,7 +26,11 @@ case "$1" in
     [ -n "$STALE" ] || echo "2026-11-07 12:00:01" > "$STATE/updated"
     echo "${DROP:-0}" > "$STATE/drop"
     echo Success ;;
-  logcat) [ "$2" = -c ] && echo cleared > "$STATE/logcat" ;;
+  logcat)
+    [ "$2" = -c ] || exit 0
+    echo clear >> "$STATE/order"
+    [ -z "$CLEAR_FAILS" ] || exit 124
+    echo cleared > "$STATE/logcat" ;;
   get-serialno) echo USB123 ;;
   shell)
     shift
@@ -38,6 +43,13 @@ case "$1" in
         [ -f "$STATE/updated" ] && echo "    lastUpdateTime=$(cat "$STATE/updated")" ;;
       *resolve-activity*) echo "priority=0"; echo "$PACKAGE/.Main_abc" ;;
       "am start"*) echo "$*" >> "$STATE/started" ;;
+      *boost*) case "$*" in *"adb_loop_boost 0 "*) echo unboost >> "$STATE/order"; echo "boost: off" ;;
+                            *) echo "boost: on 360 lock" ;; esac ;;
+      "echo "*"> "*)
+        fails=$(cat "$STATE/label_fails" 2>/dev/null || echo "${LABEL_FAILS:-0}")
+        if [ "$fails" -gt 0 ]; then echo $((fails - 1)) > "$STATE/label_fails"; exit 124; fi
+        echo label >> "$STATE/order"
+        sh -c "$(printf '%s' "$*" | sed "s#/data/local/tmp/#$STATE/#")" ;;
       echo*|cat*) sh -c "$(printf '%s' "$*" | sed "s#/data/local/tmp/#$STATE/#")" ;;
     esac ;;
 esac
@@ -72,7 +84,8 @@ class Phone(unittest.TestCase):
         with open(script, "w") as f:
             f.write('adb_loop_path=%s\nadb_loop_package=%s\nadb_loop_label_file=%s\nadb_loop_install_log=%s\n'
                     'adb_loop_repo=%s\n. "$adb_loop_path/install.sh"\n'
-                    'install_before_clear() { echo "kept $(cat $STATE/logcat 2>/dev/null || echo full)"; }\n'
+                    'install_before_clear() { echo "kept $(cat $STATE/logcat 2>/dev/null || echo full)"\n'
+                    '  echo keep >> "$STATE/order"; [ -z "$KEEP_FAILS" ]; }\n'
                     'sleep() { :; }\n%s\n' % (ROOT, PACKAGE, label_file, self.log, repo, code))
         env = self.stub.env()
         env.pop("ANDROID_SERIAL", None)
@@ -95,6 +108,45 @@ class Install(Phone):
             fields = f.read().rstrip("\n").split("\t")
         self.assertEqual(fields[1:], ["v1.2-3-abc", "lan:5555", "app.apk"])
         self.assertIn("installed v1.2-3-abc on lan:5555", r.stdout)
+
+    def test_the_label_first_and_the_boost_until_the_logcat_is_done_with(self):
+        r = self.run_it("install_apk app.apk v1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read("order").split(), ["label", "keep", "clear", "unboost"])
+
+    def test_a_logcat_not_kept_whole_is_not_cleared(self):
+        self.write("running", "4242\n")
+        r = self.run_it("install_apk app.apk v1", KEEP_FAILS="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNone(self.read("logcat"))
+        self.assertNotIn("logcat -c", self.stub.calls())
+        self.assertIn("not kept whole", r.stderr)
+        self.assertEqual(self.read("app_installed"), "v1\n")
+        self.assertIsNotNone(self.read("started"))
+
+    def test_a_clear_that_fails_is_said_and_the_install_stands(self):
+        r = self.run_it("install_apk app.apk v1", CLEAR_FAILS="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("not cleared (status 124)", r.stderr)
+        self.assertEqual(self.read("app_installed"), "v1\n")
+        self.assertTrue(os.path.exists(self.log))
+
+    def test_a_label_the_phone_misses_once_is_written_again(self):
+        r = self.run_it("install_apk app.apk v1", LABEL_FAILS="2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read("app_installed"), "v1\n")
+
+    def test_a_label_never_recorded_is_said_and_a_failure(self):
+        r = self.run_it("install_apk app.apk v1", LABEL_FAILS="9")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("installed v1 on", r.stdout)
+        self.assertIn("not recorded on the phone (/data/local/tmp/app_installed)", r.stderr)
+        self.assertEqual(self.read("logcat"), "cleared\n")
+
+    def test_a_failed_install_ends_the_boost(self):
+        r = self.run_it("install_apk app.apk v1", FAIL="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.read("order").split(), ["unboost"])
 
     @unittest.skipUnless(shutil.which("bl-lease"), "no bl-lease here (bread_ladder's)")
     def test_the_install_holds_the_devices_lease(self):
