@@ -6,9 +6,14 @@
 #   adb_loop_last_address  optional: a file holding the phone's last known host, tried second while under 12 hours old
 #   adb_loop_on_connect    optional: a function to call once the phone answers over the network
 #
+# When none was asked for, the phone's VPN address (phone_vpn below) is tried last: away from the LAN the default's name
+# does not resolve, and the LAN is the faster way where both answer.
+#
 # An address with a port is connected to first. One without is used as an adb serial (emulator-5554).
 # shellcheck disable=SC2154  # set by loop/project.sh
 . "$adb_loop_path/where.sh"
+
+phone_vpn=100.64.0.3:5555
 
 # Ctrl-C reaches the command: plain timeout moves to a process group of its own, so the terminal's signal ends only the
 # script around it, and adb waits on to the end of its limit.
@@ -24,6 +29,7 @@ timeout() { command timeout --foreground "$@"; }
 # then connect answered at once). So a shell that fails over a connection adb already had drops that connection, and
 # a new one is made and tried, once.
 phone_answers() {
+  phone_said=
   case "$1" in
     *:*) ;;
     *) phone_shell "$1"; return ;;
@@ -32,13 +38,24 @@ phone_answers() {
   phone_shell "$1" && return 0
   case "$phone_said" in *"already connected"*) ;; *) return 1 ;; esac
   timeout 5 adb disconnect "$1" </dev/null >/dev/null 2>&1
-  timeout 10 adb connect "$1" </dev/null >/dev/null 2>&1
+  phone_said=$(timeout 10 adb connect "$1" </dev/null 2>&1)
   phone_shell "$1"
+}
+# Why the address phone_answers has just failed on did not answer, from what adb connect said: a name that does not
+# resolve is not a phone that is silent (sign_reader's pull away from the LAN, 2026-12-25).
+phone_why() {
+  case "$phone_said" in
+    *"failed to resolve"*) echo "the name does not resolve here" ;;
+    *refused*) echo "connection refused: is wireless adb on?" ;;
+    *"connected to"*) echo "connected, but no shell opens" ;;
+    *) if [ "$1" = "$phone_vpn" ]; then echo "no answer over the VPN: is Tailscale running on the phone?"
+       else echo "no answer"; fi ;;
+  esac
 }
 phone_shell() { timeout 10 adb -s "$1" shell true </dev/null >/dev/null 2>&1; }
 
-# Points ANDROID_SERIAL at the first address that answers, one try each; phone_tried lists them for the message when none
-# does.
+# Points ANDROID_SERIAL at the first address that answers, one try each; phone_tried lists them, each with why it did
+# not, for the message when none does.
 phone_connect() {
   if [ -n "${adb_loop_address:-}" ]; then
     set -- "$adb_loop_address"
@@ -49,17 +66,18 @@ phone_connect() {
       phone_last=$(head -n 1 "$adb_loop_last_address" | tr -d ' \r')
       [ -z "$phone_last" ] || set -- "$1" "$phone_last:5555"
     fi
+    case " $* " in *" $phone_vpn "*) ;; *) set -- "$@" "$phone_vpn" ;; esac
   fi
   phone_tried=
   for phone_serial in "$@"; do
     [ -n "$phone_serial" ] || continue
-    phone_tried="${phone_tried:+$phone_tried, }$phone_serial"
     if phone_answers "$phone_serial"; then
       ANDROID_SERIAL=$phone_serial
       export ANDROID_SERIAL
       [ -z "${adb_loop_on_connect:-}" ] || "$adb_loop_on_connect"
       return 0
     fi
+    phone_tried="${phone_tried:+$phone_tried, }$phone_serial ($(phone_why "$phone_serial"))"
   done
   return 1
 }

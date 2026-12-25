@@ -139,13 +139,19 @@ git config push.recurseSubmodules check
 :ANCHOR+:  [[file:install.sh::install_apk() {]] i=ad31199c
 :DOCS:     9
 :END:
+:HISTORY:
+- 2026-12-25: the phone's VPN address, 100.64.0.3:5555, is in =phone.sh= itself and tried last, and
+  the message when no address answers says why for each. sign_reader's pull away from the LAN had
+  tried only =fusion.jazz=, which does not resolve in the container there, and said that the phone
+  did not answer.
+:END:
 
 Its settings and the scripts' first lines:
 
 #+begin_src sh
 # loop/project.sh, above the check
 adb_loop_address=${MY_PHONE:-}          # the address the user asked for, if any
-adb_loop_default=phone.lan:5555         # else this one, in the container
+adb_loop_default=phone.lan:5555         # else this one, in the container, then phone.sh's phone_vpn
 adb_loop_last_address=                  # optional: a file with the phone's last known host
 adb_loop_on_connect=                    # optional: a function to call once it answers
 adb_loop_package=com.example.app        # the app, for install.sh

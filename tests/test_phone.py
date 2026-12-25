@@ -19,6 +19,7 @@ case "$1" in
   connect)
     if [ -n "$STALE" ] && [ ! -e "$STALE" ]; then echo "already connected to $2"
     elif [ -n "$STALE" ]; then echo "connected to $2"
+    elif [ "$2" = "$NONAME" ]; then echo "failed to resolve host: '${2%:*}': Name or service not known"
     else echo "failed to connect"; fi ;;
   disconnect) [ -z "$STALE" ] || : > "$STALE"; echo "disconnected $2" ;;
   get-state) echo device ;;
@@ -33,6 +34,8 @@ case "$1" in
 esac
 """
 
+NO_VPN = "100.64.0.3:5555 (no answer over the VPN: is Tailscale running on the phone?)"
+
 
 class Phone(unittest.TestCase):
     def setUp(self):
@@ -43,7 +46,8 @@ class Phone(unittest.TestCase):
         self.marker = os.path.join(self.top, "marker")
         open(self.marker, "w").close()
 
-    def run_it(self, code, container=True, up="", down=0, address="", default="lan:5555", stdin=None, stale=False):
+    def run_it(self, code, container=True, up="", down=0, address="", default="lan:5555", stdin=None, stale=False,
+               noname=""):
         script = os.path.join(self.top, "s.sh")
         with open(script, "w") as f:
             f.write('adb_loop_path=%s\nadb_loop_address=%s\nadb_loop_default=%s\nadb_loop_last_address=%s\n'
@@ -51,7 +55,7 @@ class Phone(unittest.TestCase):
         env = self.stub.env()
         env.pop("ANDROID_SERIAL", None)
         env.update(ADB_LOOP_CONTAINER_MARKERS=self.marker if container else "/nonexistent/marker", UP=up,
-                   DOWN=str(down), COUNT=os.path.join(self.top, "count"),
+                   DOWN=str(down), NONAME=noname, COUNT=os.path.join(self.top, "count"),
                    STALE=os.path.join(self.top, "dropped") if stale else "")
         return subprocess.run(["sh", script], env=env, capture_output=True, text=True, input=stdin, timeout=60)
 
@@ -78,7 +82,7 @@ class Phone(unittest.TestCase):
             f.write("10.0.0.9\n")
         r = self.reach(up="lan:5555", address="other:5555")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("at other:5555\n", r.stderr)
+        self.assertIn("at other:5555 (no answer)\n", r.stderr)
 
     def test_the_last_address_is_tried_second_with_its_port(self):
         with open(self.last, "w") as f:
@@ -95,7 +99,25 @@ class Phone(unittest.TestCase):
         os.utime(self.last, (old, old))
         r = self.reach(up="10.0.0.9:5555")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("at lan:5555\n", r.stderr)
+        self.assertIn("at lan:5555 (no answer), %s\n" % NO_VPN, r.stderr)
+
+    def test_the_vpn_address_is_tried_last(self):
+        with open(self.last, "w") as f:
+            f.write("10.0.0.9\n")
+        r = self.reach(up="100.64.0.3:5555")
+        self.assertEqual((r.returncode, r.stdout), (0, "at 100.64.0.3:5555\n"), r.stderr)
+        self.assertEqual([c for c in self.stub.calls() if c.startswith("connect")],
+                         ["connect lan:5555", "connect 10.0.0.9:5555", "connect 100.64.0.3:5555"])
+
+    def test_the_vpn_address_is_tried_once_when_it_is_the_last_known(self):
+        with open(self.last, "w") as f:
+            f.write("100.64.0.3\n")
+        r = self.reach(up="")
+        self.assertIn("at lan:5555 (no answer), %s\n" % NO_VPN, r.stderr)
+
+    def test_a_name_that_does_not_resolve_is_said_so(self):
+        r = self.reach(up="", noname="lan:5555")
+        self.assertIn("at lan:5555 (the name does not resolve here), %s\n" % NO_VPN, r.stderr)
 
     def test_on_connect_runs_once_the_phone_answers_and_not_before(self):
         code = 'said() { echo connected; }\nadb_loop_on_connect=said\nphone_connect || echo none'
@@ -129,12 +151,13 @@ class Phone(unittest.TestCase):
     def test_a_shell_failing_on_a_new_connection_is_not_tried_again(self):
         r = self.run_it("phone_wait 1 || echo none", up="")
         self.assertEqual(r.stdout, "none\n")
-        self.assertEqual(self.stub.calls(), ["connect lan:5555", "-s lan:5555 shell true"])
+        self.assertEqual(self.stub.calls(), ["connect lan:5555", "-s lan:5555 shell true",
+                                             "connect 100.64.0.3:5555", "-s 100.64.0.3:5555 shell true"])
 
     def test_gives_up_after_its_tries(self):
         r = self.run_it("phone_wait 2 || echo gave up", up="lan:5555", down=5)
         self.assertEqual(r.stdout, "gave up\n")
-        self.assertEqual(len([c for c in self.stub.calls() if "shell true" in c]), 2)
+        self.assertEqual(len([c for c in self.stub.calls() if c == "-s lan:5555 shell true"]), 2)
 
     def test_inside_a_while_read_loop_it_leaves_the_list_alone(self):
         code = "while read -r line; do phone_wait; echo \"$line\"; done"
