@@ -1,5 +1,6 @@
 #+TITLE: Logs in git-annex
 #+DATE: 2026-11-11
+#+TODO: TODO WAIT | DONE
 
 The idea: an app's finished logs kept in git-annex rather than mirrored by =pull.sh=. The desktop
 and the laptop are full repositories, and the phone is a special remote over adb that holds no git
@@ -13,18 +14,38 @@ Nothing of it is built. The reasoning is in /The idea/ below.
 ** Plan
 
 *** TODO Step 1: git-annex where the loop runs
+:PROPERTIES:
+:CUSTOM_ID: git-annex-installed
+:DOCS:     10
+:END:
+:HISTORY:
+- 2026-12-26: the toolset is there (git-annex 10.20250416 in this container), and the laptop has a
+  repository of sign_reader's data and has synced it (its uuid of 2026-11-26, the merge 852bdaec4 of
+  2026-12-23).
+:END:
 
-Toolset. git-annex in a bread_ladder toolset (Debian packages it), for the containers that run a
-pull, and installed on the laptop. Nothing else here can start without it.
+git-annex is bread_ladder's toolset =git-annex=, in the containers of sessions whose project lists
+it (sign_reader's =.bl-tools= does, since 2026-11-26), and it runs on the laptop, which syncs
+sign_reader's data directory with it. Left: the line =git-annex= in the =.bl-tools= of the projects
+whose pull would run it, android_imu and bsfc_mapper, which have none, and their image built again
+(the user's).
 
-*** TODO Step 2: A trial on the IMU logs
+*** WAIT Step 2: A trial on the IMU logs
+:PROPERTIES:
+:CUSTOM_ID: imu-log-trial
+:DOCS:     10
+:END:
+:HISTORY:
+- 2026-12-26: two of its questions answered by sign_reader's data directory; WAIT, as it needs the
+  phone and the laptop.
+:END:
 
-Trial, by hand. A repository of its own holding only the engine's raw logs: android_imu's
-=phone/imu-logs/= and bsfc_mapper's (docs/data-dirs.org). They are written once, compressed already
-(=.rawlog=) and not touched by live sync, so they suit git-annex best. The phone is git-annex's
-built-in =adb= special remote (=androiddirectory= the app's folder, ~importtree=yes~,
-~exporttree=yes~), and =numcopies= is
-2. Questions to answer before anything is built on it:
+Trial, by hand. A repository of its own holding only the engine's raw logs, which since 2026-11-27
+lie in one place whichever app hosted: =~/.local/share/android_imu/phone/imu-logs/=. They are
+written once, compressed already (=.rawlog=) and not touched by live sync, so they suit git-annex
+best. The phone is git-annex's built-in =adb= special remote (=androiddirectory= the app's folder,
+~importtree=yes~, ~exporttree=yes~), one for each app that hosts, and =numcopies= is two. Questions
+to answer before anything is built on it:
 
 - Dropping from the phone: is it =drop --from phone=, or exporting the tree without the file? What
   happens when the app has written a file since the last import? It must never remove a file it has
@@ -33,10 +54,11 @@ built-in =adb= special remote (=androiddirectory= the app's folder, ~importtree=
   desktop and the laptop hold it.
 - How fast is an import over Wi-Fi and over the VPN, against =pull.sh='s?
 - Is a log still being written left alone (session running, file growing)?
-- Can the desktop and the laptop sync over ssh from the laptop's side? The container has no key for
-  the laptop.
-- Where the repository lives: android_imu's =logs/= is inside its checkout, ignored, so a repository
-  of its own there would be nested.
+
+Answered since by sign_reader's data directory, a git-annex repository on both machines (its
+docs/review_app.org): the desktop and the laptop sync over ssh, by the user, the container having no
+key for it; the repository is the data directory itself, outside any checkout
+(=docs/data-dirs.org=); and =pull.sh= and the scripts read a file through git-annex's link.
 
 *** TODO Step 3: =annex.sh=
 
