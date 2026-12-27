@@ -45,6 +45,7 @@ case "$1" in
       "am start"*) echo "$*" >> "$STATE/started" ;;
       *boost*) case "$*" in *"adb_loop_boost 0 "*) echo unboost >> "$STATE/order"; echo "boost: off" ;;
                             *) echo "boost: on 360 lock" ;; esac ;;
+      *"> /sys/power/wake_lock"*) ;;
       "echo "*"> "*)
         fails=$(cat "$STATE/label_fails" 2>/dev/null || echo "${LABEL_FAILS:-0}")
         if [ "$fails" -gt 0 ]; then echo $((fails - 1)) > "$STATE/label_fails"; exit 124; fi
@@ -251,6 +252,7 @@ class Order(Phone):
         r = self.install("v1.0-1-%s" % side)
         self.assertEqual(r.returncode, 4)
         self.assertIn("lacks %s \"landed\", which main holds" % self.landed, r.stderr)
+        self.assertEqual(self.read("order").split(), ["unboost"])
         self.assertNotIn("install -r", self.stub.calls())
         self.assertEqual(self.read("app_installed"), "v1.0-1-%s\n" % self.landed)
 

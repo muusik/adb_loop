@@ -21,11 +21,12 @@ lock that the kernel drops by itself 60 s after SECONDS (=/sys/power/wake_lock=,
 turns hi-perf mode on, and starts a timer in a session of its own (=setsid -d=) that after SECONDS
 turns hi-perf mode off, lets the wake lock go and writes =adb_loop: link boost ended after N s= to
 the phone's logcat. Its process id is in =/data/local/tmp/adb_loop_link.pid=, so that a second call
-replaces the timer and =link_unboost= ends it at once. =install.sh= boosts for 360 s around
-=adb install= (its =timeout 300= and a margin) and ends it when that returns; =pull.sh= boosts for
-600 s before its first line about the link, its monitor renews the 600 s every 5 minutes while the
-pull runs, and the boost ends with the pull. The link line says =power save off (boost)= while one
-runs, and the hint to turn the screen on goes.
+replaces the timer and =link_unboost= ends it at once. =install.sh= boosts for 420 s, from before
+its first question to the phone (the build on it, the app's update time) until the logcat is done
+with, and ends it then or when the install is refused; =pull.sh= boosts for 600 s before its first
+line about the link, its monitor renews the 600 s every 5 minutes while the pull runs, and the boost
+ends with the pull. The link line says =power save off (boost)= while one runs, and the hint to turn
+the screen on goes.
 
 Hi-perf mode has no time limit of its own (=cmd wifi help= has only =enabled|disabled= for it), so
 the limit has to come from elsewhere. A timer on the phone alone is not enough: a shell's =sleep=
@@ -57,12 +58,18 @@ the boost prevents it is not known: the installs' times (=install took N s=) and
 ** The phone answers first
 :PROPERTIES:
 :CUSTOM_ID: boost-waits-for-the-phone
-:ANCHOR:   [[file:../link.sh::link_boost_call() {]] i=0cc0af13 b=fc034753
 :DOCS:     10
+:ANCHOR:   [[file:../link.sh::link_boost_call() {]] i=0cc0af13 b=550f680e
+:END:
+:LOGBOOK:
+- 2026-12-27 re-checked with the wake lock of the first shell: rewritten for it
 :END:
 :HISTORY:
 - 2026-12-19: the wait before the boost, after a pull whose boost ran out on the stall of a sleeping
   phone; before it, one call of 20 s, and its failure said only that the phone did not answer.
+- 2026-12-27: the first shell takes a wake lock of 40 s, after a phone that answered slept through
+  the boost; =install.sh= boosts before its questions to the phone, which had slept through one as
+  well.
 :END:
 
 A sleeping phone's link can stall for longer than the boost's own limit before its first answer. On
@@ -73,13 +80,21 @@ watchdog, and the pass fetched nothing until the screen came on. A quarter of an
 =adb shell echo= in the same state took over 30 s, and the next ones 60–460 ms; once more, after
 three quiet minutes, it answered in 0.3 s, so the stall does not come with every quiet spell.
 
-So =link_boost_call= first waits for a plain =adb shell true= to answer, in tries of
-=link_boost_try= (10 s) for up to =link_boost_wait= (60 s), and only then sends the boost with its
-own =link_boost_limit= (20 s). It waits only while a try runs into its limit: a shell that fails at
-once (adb with no connection) ends the wait, so a phone that has gone costs no minute. The line it
-prints says which it was: the phone did not answer adb for N s, adb's shell failed (its exit), the
-boost took over its limit, or the boost's adb call failed (its exit); and after a wait of 5 s or
-more, the boost's line adds when the phone answered.
+So =link_boost_call= first waits for a plain =adb shell= to answer, in tries of =link_boost_try= (10
+s) for up to =link_boost_wait= (60 s), and only then sends the boost with its own =link_boost_limit=
+(20 s). It waits only while a try runs into its limit: a shell that fails at once (adb with no
+connection) ends the wait, so a phone that has gone costs no minute. The line it prints says which
+it was: the phone did not answer adb for N s, adb's shell failed (its exit), the boost took over its
+limit, or the boost's adb call failed (its exit); and after a wait of 5 s or more, the boost's line
+adds when the phone answered.
+
+An answer does not keep the phone awake. On 2026-12-27 an install of OsmAnd said "the phone
+answered, then the link boost took over 20 s": by the phone's kernel log its CPU had been awake for
+0.1 s and then suspended for 20.1 s, the boost's whole limit, and it slept 186 of the 229 s the
+install took. A longer limit would not do, since one of those suspends lasted 92 s. So the first
+shell also takes a wake lock of its own, =adb_loop_wake=, for =link_boost_hold= (40 s, longer than
+the boost's limit), which the kernel drops by itself and the boost's end lets go. Without root the
+write fails and the shell still answers.
 
 * Measured on the Moto Z2 (2026-12-08)
 

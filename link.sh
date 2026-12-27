@@ -180,6 +180,7 @@ f=$3/$2.pid
 if [ -s "$f" ]; then p=$(cat "$f"); pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; rm -f "$f"; fi
 if [ "$1" = 0 ]; then
   cmd wifi force-hi-perf-mode disabled </dev/null >/dev/null 2>&1
+  echo adb_loop_wake > "$4/wake_unlock" 2>/dev/null
   echo "$2" > "$4/wake_unlock" 2>/dev/null
   echo "boost: off"; exit 0
 fi
@@ -193,17 +194,23 @@ echo "boost: on $1 $w"'
 # the screen off, 2026-12-19: a plain adb shell echo over 30 s, the next ones under half a second), and the boost's own
 # 20 s then ran out before the script reached the phone. So the phone first answers a plain shell, tries of
 # link_boost_try s for up to link_boost_wait s while they run into their limit (a shell that fails at once, adb with no
-# connection, is not tried again), and only then the boost has its link_boost_limit s. Sets link_boost_out to the
+# connection, is not tried again), and only then the boost has its link_boost_limit s. An answer alone does not keep the
+# phone awake: on 2026-12-27 its CPU suspended again 0.1 s after one and slept through the boost's whole 20 s. So the
+# same shell takes a wake lock of link_boost_hold s, longer than the boost's limit, that the kernel drops by itself
+# (without root the write fails, and the shell still answers). Sets link_boost_out to the
 # script's line, or "wait: SECONDS" when the phone did not answer, "shell: STATUS" when the plain shell failed, or
 # "adb: STATUS LINE" when the boost's call failed (124: over the limit); and link_boost_waited to the seconds before the
 # phone answered.
 link_boost_try=10
 link_boost_wait=60
 link_boost_limit=20
+link_boost_hold=40
+# shellcheck disable=SC2016
+link_boost_hello='echo "adb_loop_wake '"$link_boost_hold"'000000000" > /sys/power/wake_lock; true'
 link_boost_call() {
   link_boost_t0=$(date +%s)
   while :; do
-    timeout "$link_boost_try" adb shell true </dev/null >/dev/null 2>&1
+    timeout "$link_boost_try" adb shell "$link_boost_hello" </dev/null >/dev/null 2>&1
     link_boost_rc=$?
     link_boost_waited=$(($(date +%s) - link_boost_t0))
     [ "$link_boost_rc" -ne 0 ] || break

@@ -26,7 +26,7 @@
 # has work this one lacks (below), 1 for any other failure, one of them an app installed whose label could not be
 # recorded (it says so). It holds the device's lease while it installs (lease.sh: phone, or emulator for an emulator),
 # unless the script holds it already, as one does that checks the phone before it installs. Wi-Fi's power save is off
-# until the logcat is done with (link.sh's link_boost, 360 s at most): ended with adb install, it left the logcat's
+# until the logcat is done with (link.sh's link_boost, 420 s at most): ended with adb install, it left the logcat's
 # dump to a link that stalled (bsfc_mapper, 2026-12-25: the dump cut short, the logcat cleared all the same, and the
 # label never recorded).
 #
@@ -112,10 +112,10 @@ install_in_order() {
 install_apk_held() {
   install_file=$1; install_label=${2:-unknown}
   shift $(($# < 2 ? $# : 2))
-  install_in_order "$install_label" || return
+  link_boost 420
+  install_in_order "$install_label" || { install_done=$?; link_unboost; return "$install_done"; }
   install_was_running=$(app_pid)
   install_before=$(app_updated)
-  link_boost 360
   install_apk_boosted
   install_done=$?
   link_unboost

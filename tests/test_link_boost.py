@@ -84,6 +84,11 @@ class PhoneSide(unittest.TestCase):
         self.assertEqual(self.read("sys", "wake_unlock"), "adb_loop_link\n")
         self.assertEqual(self.read("log.log"), "")
 
+    def test_its_end_lets_both_wake_locks_go(self):
+        # /sys/power/wake_unlock takes one name a write; the file here goes to the script's output instead
+        os.symlink("/dev/stdout", os.path.join(self.top, "sys", "wake_unlock"))
+        self.assertEqual(self.boost(0), "adb_loop_wake\nadb_loop_link\nboost: off\n")
+
     def test_called_again_replaces_the_timer(self):
         self.boost(60)
         self.assertTrue(wait_for(lambda: os.path.exists(self.pid_file())))
@@ -112,7 +117,7 @@ class HostSide(unittest.TestCase):
         if body is None:
             body = 'cat > /dev/null 2>&1 </dev/null\nprintf "%%s\\n" %s' % answer if answer else ""
         stub = StubAdb(top, body.replace("$TOP", top))
-        self.shells = lambda: [c for c in stub.calls() if c == "shell true"]
+        self.shells = lambda: [c for c in stub.calls() if c.startswith("shell echo \"adb_loop_wake")]
         env = stub.env()
         env.pop("ADB_LOOP_BOOST", None)
         env["ANDROID_SERIAL"] = serial
@@ -152,7 +157,7 @@ class HostSide(unittest.TestCase):
     def sleeper(silent, boost="printf 'boost: on 360 lock\\n'"):
         if boost == "hang":
             boost = "exec sleep 5"
-        return ('if [ "$*" = "shell true" ]; then\n'
+        return ('if [ "${2#*adb_loop_wake 4}" != "$2" ]; then\n'
                 '  n=$(cat "$TOP/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$TOP/n"\n'
                 '  [ "$n" -ge %d ] || exec sleep 5\n'
                 '  exit 0\n'
@@ -170,6 +175,14 @@ class HostSide(unittest.TestCase):
         self.assertEqual(len(self.shells()), 6)
         self.assertEqual(len(calls), 1)
 
+    def test_a_phone_that_sleeps_again_after_its_answer(self):
+        # 2026-12-27: awake 0.1 s for the plain shell, asleep again for the boost's whole 20 s
+        r, _ = self.run_it("link_boost_limit=1; link_boost 360",
+                           body='case "$2" in *wake_lock*adb_loop_boost*) [ -e "$TOP/held" ] || exec sleep 5\n'
+                                '  echo "boost: on 360 lock";;\n'
+                                '*"> /sys/power/wake_lock"*) : > "$TOP/held";; esac')
+        self.assertIn("power save off on the phone for up to 360 s", r.stdout)
+
     def test_a_phone_that_does_not_answer_gets_no_boost(self):
         r, calls = self.run_it("link_boost_try=1; link_boost_wait=2; link_boost 360; echo \"boosted=$link_boosted\"",
                                body=self.sleeper(99))
@@ -178,7 +191,7 @@ class HostSide(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_a_shell_that_fails_at_once_is_not_waited_on(self):
-        r, calls = self.run_it("link_boost 360", body='[ "$*" != "shell true" ] || exit 1\necho boost: on 360 lock')
+        r, calls = self.run_it("link_boost 360", body='[ "${2#*adb_loop_wake 4}" = "$2" ] || exit 1\necho boost: on 360 lock')
         self.assertEqual(r.stdout, "Wi-Fi's power save left as it is: adb's shell to the phone failed (exit 1)\n")
         self.assertEqual((len(self.shells()), calls), (1, []))
 
