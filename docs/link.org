@@ -96,6 +96,11 @@ shell also takes a wake lock of its own, =adb_loop_wake=, for =link_boost_hold= 
 the boost's limit), which the kernel drops by itself and the boost's end lets go. Without root the
 write fails and the shell still answers.
 
+Tried on the Moto Z2 the same day, on battery with the screen off and asleep for nearly all of the
+30 s before each call, without and with that lock in turn, six times each. Without it the CPU
+suspended 0.2–0.3 s into five of the six boosts: two ran out at 20 s, one took 19.7 s, two slept
+only 0.1 s. With it there was no suspend in any of the six, and each took 0.2–0.4 s.
+
 * Measured on the Moto Z2 (2026-12-08)
 
 LineageOS 22.2 (Android 15), adb over the LAN as root, 5 GHz at -35 to -37 dBm, on battery. Each
