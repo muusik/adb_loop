@@ -71,7 +71,7 @@ class PhoneSide(unittest.TestCase):
         self.assertTrue(wait_for(lambda: "disabled" in self.read("cmd.log")))
         self.assertTrue(wait_for(lambda: not os.path.exists(self.pid_file())))
         self.assertEqual(self.read("sys", "wake_unlock"), "adb_loop_link\n")
-        self.assertIn("link boost ended after 1 s", self.read("log.log"))
+        self.assertTrue(wait_for(lambda: "link boost ended after 1 s" in self.read("log.log")))   # written last
 
     def test_ended_at_once(self):
         self.boost(60)
