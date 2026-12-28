@@ -41,7 +41,7 @@ case "$1" in
         drop=$(cat "$STATE/drop" 2>/dev/null || echo 0)
         if [ "$drop" -gt 0 ]; then echo $((drop - 1)) > "$STATE/drop"; exit 1; fi
         [ -f "$STATE/updated" ] && echo "    lastUpdateTime=$(cat "$STATE/updated")" ;;
-      *resolve-activity*) echo "priority=0"; echo "$PACKAGE/.Main_abc" ;;
+      *resolve-activity*) echo "priority=0"; echo "${RESOLVES:-$PACKAGE/.Main_abc}" ;;
       "am start"*) echo "$*" >> "$STATE/started" ;;
       *boost*) case "$*" in *"adb_loop_boost 0 "*) echo unboost >> "$STATE/order"; echo "boost: off" ;;
                             *) echo "boost: on 360 lock" ;; esac ;;
@@ -174,6 +174,21 @@ class Install(Phone):
         r = self.run_it("install_apk app.apk v1 --es session sim")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.read("started"), "am start -n %s/.Main_abc --es session sim\n" % PACKAGE)
+
+    def test_an_app_with_two_launcher_icons_is_started_by_the_activity_named(self):
+        self.write("running", "4242\n")
+        r = self.run_it("adb_loop_activity=%s/.Main; install_apk app.apk v1" % PACKAGE,
+                        RESOLVES="android/com.android.internal.app.ResolverActivity")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read("started"), "am start -n %s/.Main\n" % PACKAGE)
+
+    def test_a_start_that_fails_is_said_and_does_not_fail_the_install(self):
+        self.write("running", "4242\n")
+        r = self.run_it("install_apk app.apk v1", RESOLVES="android/com.android.internal.app.ResolverActivity")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("not started again", r.stderr)
+        self.assertIsNone(self.read("started"))
+        self.assertTrue(os.path.exists(self.log))
 
     def test_a_closed_app_stays_closed(self):
         r = self.run_it("install_apk app.apk v1")

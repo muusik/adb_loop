@@ -8,27 +8,29 @@
 #   adb_loop_repo         optional: the git repository the labels' commits are in (the project's checkout). With it and
 #                         a label file, an install that would take work off the phone is refused (below)
 #   adb_loop_install_older  "yes": install even so, on purpose
+#   adb_loop_activity     optional: the activity to start the app by (com.example.app/.Main), for an app with several
+#                         launcher icons, between which Android answers with its own chooser
 #
 # A project may redefine, after sourcing this:
 #
 #   install_before_clear  called before the phone's logcat is cleared, to keep what the last build logged; when it fails,
 #                         the logcat is not cleared. Default: nothing to keep
 #
-# install_apk APK LABEL [EXTRA ...] installs on the phone that ANDROID_SERIAL names (phone_reach or phone_connect first),
-# with adb's --fastdeploy: only the APK's entries that differ from the installed one's cross the link, from Google's
-# platform-tools 36.0.0 (37.0.1 refuses it on an API 35 phone, and Debian's adb installs the whole APK). An install can say
-# success and leave the old build in place (over a VPN, once), so the package's update time is read before and after, and
-# the same time is a failure. Then the label is recorded, the logcat cleared, so that the next dump starts with this
-# build, and the app, which an install ends, started again if it was running, never on a phone where it was closed;
-# EXTRA goes to its am start (--es key value). The logcat never fails an install: when what was in it could not be kept
-# whole it stays, and a clear that fails is only said. Returns 0 when installed, 3 when the phone's copy is signed by
-# another key (what to do then, an uninstall that deletes the app's data, is the project's), 4 when the phone's build
-# has work this one lacks (below), 1 for any other failure, one of them an app installed whose label could not be
-# recorded (it says so). It holds the device's lease while it installs (lease.sh: phone, or emulator for an emulator),
-# unless the script holds it already, as one does that checks the phone before it installs. Wi-Fi's power save is off
-# until the logcat is done with (link.sh's link_boost, 420 s at most): ended with adb install, it left the logcat's
-# dump to a link that stalled (bsfc_mapper, 2026-12-25: the dump cut short, the logcat cleared all the same, and the
-# label never recorded).
+# install_apk APK LABEL [EXTRA ...] installs on the phone that ANDROID_SERIAL names (phone_reach or phone_connect
+# first), with adb's --fastdeploy: only the APK's entries that differ from the installed one's cross the link, from
+# Google's platform-tools 36.0.0 (37.0.1 refuses it on an API 35 phone, and Debian's adb installs the whole APK). An
+# install can say success and leave the old build in place (over a VPN, once), so the package's update time is read
+# before and after, and the same time is a failure. Then the label is recorded, the logcat cleared, so that the next
+# dump starts with this build, and the app, which an install ends, started again if it was running, never on a phone
+# where it was closed; EXTRA goes to its am start (--es key value); a start that fails is only said. The logcat never
+# fails an install: when what was in it could not be kept whole it stays, and a clear that fails is only said. Returns 0
+# when installed, 3 when the phone's copy is signed by another key (what to do then, an uninstall that deletes the app's
+# data, is the project's), 4 when the phone's build has work this one lacks (below), 1 for any other failure, one of
+# them an app installed whose label could not be recorded (it says so). It holds the device's lease while it installs
+# (lease.sh: phone, or emulator for an emulator), unless the script holds it already, as one does that checks the phone
+# before it installs. Wi-Fi's power save is off until the logcat is done with (link.sh's link_boost, 420 s at most):
+# ended with adb install, it left the logcat's dump to a link that stalled (bsfc_mapper, 2026-12-25: the dump cut short,
+# the logcat cleared all the same, and the label never recorded).
 #
 # Jobs that build in worktrees of their own install beside each other, and one branched before another's work landed
 # would put a build without that work over it (bsfc_mapper, 2026-11-12: a worktree's build replaced the landed one for
@@ -55,8 +57,9 @@ app_updated() {
     sed -n 's/^ *lastUpdateTime=//p' | head -n 1
 }
 
-# The launcher activity, resolved by the package manager: its class name may carry a build hash.
+# The launcher activity: the project's, else resolved by the package manager, as its class name may carry a build hash.
 app_activity() {
+  [ -z "${adb_loop_activity:-}" ] || { echo "$adb_loop_activity"; return 0; }
   app_activity_found=$(timeout 20 adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER \
     "$adb_loop_package" </dev/null | tr -d '\r' | tail -n 1)
   case "$app_activity_found" in "$adb_loop_package"/*) echo "$app_activity_found" ;; *) return 1 ;; esac
@@ -120,7 +123,8 @@ install_apk_held() {
   install_done=$?
   link_unboost
   [ "$install_done" -eq 0 ] && [ -n "$install_was_running" ] || return "$install_done"
-  app_start "$@" && echo "started the app again${1:+ ($*)}"
+  if app_start "$@"; then echo "started the app again${1:+ ($*)}"
+  else echo "installed, but the app, which was running, was not started again" >&2; fi
 }
 
 # The install itself, from the APK's transfer to the logcat, with install_apk_held's variables.

@@ -155,6 +155,7 @@ adb_loop_default=phone.lan:5555         # else this one, in the container, then 
 adb_loop_last_address=                  # optional: a file with the phone's last known host
 adb_loop_on_connect=                    # optional: a function to call once it answers
 adb_loop_package=com.example.app        # the app, for install.sh
+adb_loop_activity=                      # optional: the activity to start, for an app with several launcher icons
 adb_loop_label_file=                    # optional: a file on the phone that gets the build's label
 adb_loop_install_log=                   # optional: a file here that gets a line per install
 adb_loop_repo=                          # optional: the checkout whose commits the labels name, for the order check
@@ -216,10 +217,14 @@ it checks the phone and installs calls =install_apk= under it.
 - 2026-12-25: the label recorded before the logcat is touched, no clear of a logcat not kept whole,
   and the link boost held until both are through: bsfc_mapper lost most of a drive's lines, and the
   label of a build it had installed, to a link that stalled once the APK was across.
+- 2026-12-28: =adb_loop_activity=, and a start that fails no longer fails the install. sign_reader's
+  app has two launcher icons, for which Android answers with its own chooser: the install went
+  through, then ended with exit 1 and the app closed.
 :END:
 
 An install reaches the phone, then calls =install_apk APK LABEL=, with =am start= extras after them
-for the app's restart. It returns 3 when the phone's copy is signed by another key: whether to
+for the app's restart, by =adb_loop_activity= when the app has several launcher icons; a restart
+that fails is only said. It returns 3 when the phone's copy is signed by another key: whether to
 uninstall, which deletes the app's data, is the project's decision. =install_before_clear=, for a
 project to redefine, keeps what the last build logged: it runs before the logcat is cleared, and
 when it fails, the logcat is not cleared. The build's label is recorded before either, and neither
