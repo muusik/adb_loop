@@ -27,6 +27,10 @@
 # when the screen is locked or unlocked, if Developer options' "Default USB configuration" is anything but "No data
 # transfer". A phone that does not come back ends the pull with exit 1; the next run goes on.
 #
+# Two apps' files may have one name, when both name theirs by the second they start in and both are pulled into one
+# directory. Where pull_named_by_second says so, a phone's file whose first bytes are not those of the copy here is
+# another file: it is fetched under the next free second's name, and the copy here stays (pull_clashes).
+#
 # A copy here may be a symlink (the data directory a git-annex repository, its files locked): it is read through, as the
 # file it leads to, and one that leads nowhere is left alone, neither fetched nor pruned.
 #
@@ -78,6 +82,9 @@ pull_compressed() {
     *) return 1 ;;
   esac
 }
+# an append-only file named by the second it starts in (<name>-YYYYMMDD-HHMMSS.<ext>), which another app's in the same
+# directory here may be too: pull_clashes. Default: none is
+pull_named_by_second() { return 1; }
 # to be pulled at all. Default: everything
 pull_wanted() { return 0; }
 # the phone's command that lists what may be pruned, given the find arguments in $1 that select and print the old files.
@@ -412,6 +419,84 @@ pull_classify() {
   done > "$pull_tmp.remote"
 }
 
+# the name of $1 (.../<name>-YYYYMMDD-HHMMSS.<ext>) $2 seconds later
+pull_second_later() {
+  n_ext=${1##*.}; n_base=${1%.*}; n_hms=${n_base##*-}; n_base=${n_base%-*}; n_day=${n_base##*-}
+  n_s=$(date -u -d "$n_day $(echo "$n_hms" | sed 's/../&:/g; s/:$//')" +%s) || return 1
+  printf '%s-%s.%s\n' "${n_base%-*}" "$(date -u -d "@$((n_s + $2))" +%Y%m%d-%H%M%S)" "$n_ext"
+}
+# md5 of a local file's first N bytes
+local_head_md5() { head -c "$2" "$1" | md5sum | cut -d' ' -f1; }
+# the name here of a phone's file that pull_clashes gave another, if it did
+pull_clash_name() {
+  printf '%s\n' "$pull_clashed" | awk -v p="$pull_remote/$1" -F '\t' '$1 == p { n = $2 } END { if (n != "") print n }'
+}
+
+# The files of pull_named_by_second in $pull_tmp.remote whose copy here is another file, by their first bytes (up to
+# 4 KB, one call for all): each fetched under the next second's name that no file has here or on the phone, or left alone
+# where a later second's copy is it already, and taken off $pull_tmp.remote, so that no pass touches the copy. Only a
+# copy of another size is looked at. pull_clashed has "path on the phone<tab>name here" a line, for the prune; pull_clash_rc
+# is 1 when one did not come.
+pull_clashed=
+pull_clashes() {
+  pull_clash_rc=0
+  local_files > "$pull_tmp.local"
+  awk 'FILENAME == ARGV[1] { p = $0; sub(/^[0-9]+ /, "", p); loc[p] = $1 + 0; next }
+       { s = $1 + 0; r = $0; sub(/^[0-9]+ [01] [01] /, "", r)
+         if ($2 != 1 || s == 0 || !(r in loc) || loc[r] == 0 || loc[r] == s) next
+         if (r !~ /-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]\.[A-Za-z0-9]+$/) next
+         n = 4096; if (s < n) n = s; if (loc[r] < n) n = loc[r]
+         print n, s, r }' "$pull_tmp.local" "$pull_tmp.remote" |
+    while read -r c_n c_s c_r; do ! pull_named_by_second "$c_r" || printf '%s %s %s\n' "$c_n" "$c_s" "$c_r"; done |
+    head -n 200 > "$pull_tmp.heads"
+  rm -f "$pull_tmp.local"
+  if [ -s "$pull_tmp.heads" ]; then
+    # shellcheck disable=SC2016  # expanded on the phone
+    timeout 120 adb exec-out "cd '$pull_remote' && for e in$(while read -r c_n c_s c_r; do printf " '%s %s %s'" "$c_n" "$c_s" "$c_r"; done < "$pull_tmp.heads");"' do n=${e%% *}; r=${e#* }; r=${r#* }; h=$(head -c $n "$r" | md5sum); echo "${h%% *} $e"; done' < /dev/null |
+      tr -d '\r' > "$pull_tmp.clash"
+    while read -r c_md5 c_n c_s c_r <&3; do
+      [ -n "$c_r" ] && [ "$c_md5" != "$(local_head_md5 "$pull_dest/$c_r" "$c_n")" ] || continue
+      pull_clash "$c_r" "$c_s" "$c_n" "$c_md5" || pull_clash_rc=1
+      awk -v r="$c_r" '{ p = $0; sub(/^[0-9]+ [01] [01] /, "", p); if (p != r) print }' "$pull_tmp.remote" > "$pull_tmp.kept"
+      mv "$pull_tmp.kept" "$pull_tmp.remote"
+    done 3< "$pull_tmp.clash"
+  fi
+  rm -f "$pull_tmp.heads" "$pull_tmp.clash"
+}
+
+# One of them: the phone's file $1, of $2 bytes, whose first $3 have the md5 $4. Fails when it did not come
+pull_clash() {
+  x_k=0
+  while [ "$x_k" -lt 60 ]; do
+    x_k=$((x_k + 1))
+    x_name=$(pull_second_later "$1" "$x_k") || return 1
+    x_out="$pull_dest/$x_name"
+    if [ -e "$x_out" ] || [ -L "$x_out" ]; then
+      x_h=$(stat -L -c %s "$x_out" 2>/dev/null || echo 0)
+      [ "$x_h" -gt 0 ] && [ "$x_h" -le "$2" ] || continue
+      if [ "$x_h" -ge "$3" ]; then x_n=$3; x_md5=$4; else x_n=$x_h; x_md5=$(phone_md5 "$1" "$x_h" < /dev/null); fi
+      [ "$x_md5" = "$(local_head_md5 "$x_out" "$x_n")" ] || continue
+      [ "$x_h" -lt "$2" ] || { pull_clashed="$pull_clashed
+$pull_remote/$1	$x_name"; echo "$1: the copy here is another app's; the phone's is here as $x_name"; return 0; }
+      break   # it has grown
+    fi
+    grep -q " $x_name\$" "$pull_tmp.remote" || break
+  done
+  status "fetching $1 as $x_name"
+  timeout 900 adb exec-out "head -c $2 '$pull_remote/$1'" < /dev/null > "$x_out.part"
+  x_md5=$(phone_md5 "$1" "$2" < /dev/null)
+  if [ "$(stat -c %s "$x_out.part")" -ne "$2" ] || [ "$x_md5" != "$(local_md5 "$x_out.part")" ]; then
+    rm -f "$x_out.part"
+    echo "$1: another app's has its name here, and it did not come whole; run again" >&2
+    return 1
+  fi
+  mv "$x_out.part" "$x_out"
+  pull_done=$((pull_done + $2))
+  pull_clashed="$pull_clashed
+$pull_remote/$1	$x_name"
+  echo "$1: the copy here is another app's; the phone's fetched as $x_name"
+}
+
 # the files on the phone ($pull_tmp.remote) with neither a copy nor a .part here, each offered to pull_seed
 pull_pass_seed() {
   local_files > "$pull_tmp.local"
@@ -561,6 +646,7 @@ pull_files() {
   if ! pull_list "$@"; then echo "the phone went away while listing; run again" >&2; return 1; fi
   if [ -z "$list" ]; then echo "nothing to pull under $* on the phone" >&2; return 0; fi
   pull_classify "$list"
+  pull_clashes
   pull_pass_seed
   pull_plan
   if [ "$pull_need" -gt 0 ]; then
@@ -605,8 +691,10 @@ EOF
       f_rc=1; break
     fi
     pull_classify "$list"
+    pull_clashes
   done
   pull_pass_end || f_rc=1
+  [ "$pull_clash_rc" -eq 0 ] || f_rc=1
   rm -f "$pull_tmp.remote" "$pull_tmp.todo" "$pull_tmp.state" "$pull_tmp.lines"
   rm -rf "$stream_at_dir"; stream_at_dir=
   [ "$f_rc" -eq 0 ] || return 1
@@ -615,6 +703,13 @@ EOF
 }
 
 # --- the prune
+
+# the phone's file $1 deleted once its copy here, $2, under another name (pull_clashes), is byte for byte it
+prune_clash() {
+  q_md5=$(phone_md5 "$1" < /dev/null)
+  [ -n "$q_md5" ] && [ "$q_md5" = "$(local_md5 "$2")" ] || return 1
+  [ "$(timeout 30 adb exec-out "rm -- '$pull_remote/$1' && echo gone" < /dev/null | tr -d '\r')" = gone ]
+}
 
 # pull_held_also: more of the message, where else the files are held
 # One listing, then the phone's hashes of the candidates (stream_hashes) in calls of up to PRUNE_HASH_BYTES of files
@@ -628,9 +723,18 @@ prune_phone() {
   p_tmp=$(mktemp -d) || return 1
   # the candidates: of a prunable kind, with a copy here of the phone's size, as a plan "0 size rel" for the hashes
   : > "$p_tmp/plan"
+  count=0; bytes=0
   while read -r pull_size pull_rel <&3; do
     [ -n "$pull_rel" ] && [ -n "$pull_size" ] || continue
     pull_prunable_kind "$pull_rel" "$pull_size" || continue
+    p_other=$(pull_clash_name "$pull_rel")
+    if [ -n "$p_other" ]; then
+      if prune_clash "$pull_rel" "$pull_dest/$p_other"; then
+        count=$((count + 1)); bytes=$((bytes + pull_size))
+        echo "pruned from the phone: $pull_rel ($pull_size bytes, here as $p_other)"
+      else echo "kept on the phone: $pull_rel (not the same as $p_other here: pull again)" >&2; fi
+      continue
+    fi
     copy="$pull_dest/$pull_rel"
     p_here=$(stat -L -c %s "$copy" 2>/dev/null)
     if [ -L "$copy" ] && [ ! -e "$copy" ]; then
@@ -647,7 +751,6 @@ prune_phone() {
   done 3<<EOF
 $old
 EOF
-  count=0; bytes=0
   if [ -s "$p_tmp/plan" ]; then
     echo "comparing $(wc -l < "$p_tmp/plan") of them with the copies here"
     : > "$p_tmp/phone"

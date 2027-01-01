@@ -635,6 +635,71 @@ pull_seed() {
         self.assertIn("pass 2", r.stdout)
 
 
+class Clash(PullCase):
+    """Two apps' logs of one second under one name, pulled into one directory."""
+    rules = FLAT_RULES.replace('*"$WANT"*.csv', '*.csv') + "pull_named_by_second() { return 0; }\n"
+    NAME = "imu-20261231-235959.csv"
+    NEXT = "imu-20270101-000000.csv"
+
+    def names(self):
+        return sorted(os.listdir(self.here))
+
+    def test_the_other_apps_log_comes_under_the_next_second_and_stays(self):
+        other = os.urandom(300000)
+        self.have(self.NAME, other)
+        for size in (5000, 1000):     # shorter than the copy here, and than what is compared
+            with self.subTest(size=size):
+                body = self.put(self.NAME, size=size)
+                self.ok()
+                self.assertEqual((self.got(self.NAME), self.got(self.NEXT)), (other, body))
+                r = self.ok()         # and the next pull leaves both alone
+                self.assertIn("the phone's is here as " + self.NEXT, r.stdout)
+                self.assertEqual(self.names(), [self.NAME, self.NEXT])
+                os.remove(os.path.join(self.here, self.NEXT))
+
+    def test_a_longer_one_too(self):
+        other = os.urandom(5000)
+        self.have(self.NAME, other)
+        body = self.put(self.NAME, size=300000)
+        self.ok()
+        self.assertEqual((self.got(self.NAME), self.got(self.NEXT)), (other, body))
+        self.assertEqual(self.names(), [self.NAME, self.NEXT])
+
+    def test_one_that_has_grown_since_is_fetched_again_under_its_name(self):
+        self.have(self.NAME, os.urandom(300000))
+        body = self.put(self.NAME, size=1000)
+        self.ok()
+        body = self.put(self.NAME, body + os.urandom(9000))
+        self.ok()
+        self.assertEqual(self.got(self.NEXT), body)
+        self.assertEqual(self.names(), [self.NAME, self.NEXT])
+
+    def test_a_second_taken_here_or_on_the_phone_is_passed_over(self):
+        other, third = os.urandom(30000), os.urandom(2000)
+        self.have(self.NAME, other)
+        self.have(self.NEXT, third)
+        body = self.put(self.NAME, size=5000)
+        fourth = self.put("imu-20270101-000001.csv", size=700)
+        self.ok()
+        self.assertEqual([self.got(n) for n in self.names()], [other, third, fourth, body])
+        self.assertEqual(self.names()[-1], "imu-20270101-000002.csv")
+
+    def test_a_log_that_grew_is_no_clash(self):
+        body = self.put(self.NAME)
+        self.have(self.NAME, body[:5000])
+        self.ok()
+        self.assertEqual((self.got(self.NAME), self.names()), (body, [self.NAME]))
+
+    def test_the_prune_takes_it_once_its_copy_is_the_same(self):
+        self.have(self.NAME, os.urandom(900000))
+        self.put(self.NAME, size=300000, days=9)
+        r = self.ok(KEEP="")
+        self.assertIn("here as " + self.NEXT, r.stdout)
+        self.assertIn("pruned 1 files", r.stdout)
+        self.assertEqual(os.listdir(self.phone), [])
+        self.assertEqual(self.names(), [self.NAME, self.NEXT])
+
+
 class Flat(PullCase):
     rules = FLAT_RULES
 

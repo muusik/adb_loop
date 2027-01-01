@@ -111,6 +111,37 @@ The 160 files matched the phone's own =md5sum=. The 3.4 s is about 6.5 MB/s, nea
 carries; the 152 small files' 3.1 s is mostly the phone's =head= and the local hashing, about 20 ms
 a file.
 
+** Two apps' files under one name
+:PROPERTIES:
+:CUSTOM_ID: name-clash
+:ANCHOR:   [[file:../pull.sh::pull_clashes() {]] i=fa4d453c b=986b8557
+:DOCS:     10
+:END:
+:HISTORY:
+- 2027-01-01: built, after three pairs of raw logs of 2026-12-23 to 25 had swapped places on every
+  pull
+:END:
+
+Two apps that name their files by the second they start in, pulled into one directory, can each have
+a file of one name: android_imu's raw logs, when the engine went from one app to another within a
+second. A copy that was not the start of the phone's file went to =.stale=, so each app's pull set
+the other's aside and fetched its own again, every time, and the one under =.stale= was read by no
+tool.
+
+Where a project's =pull_named_by_second= says a file is named so, =pull_clashes= looks at it before
+the passes: a copy here of another size whose first bytes (up to 4 KB) are not the phone's is
+another file. It stays as it is, and the phone's is fetched under the next second's name that is
+free here and on the phone; the next pull finds it there by its first bytes, and the prune compares
+it with that copy. The readers need nothing, since the name has the form they know; it is a second
+or so late, and the file's own times are right.
+
+One call for all the files looked at, and none when no copy differs in size. Two files of one name
+and one size are not told apart. A copy that is the start of the phone's, or whose first bytes are
+right and the rest is not, goes the old way (an append, =.stale=).
+
+Rejected: the app's name in the file's, which every reader of raw logs would have had to learn, in
+four repositories.
+
 * Plan
 
 ** DONE Step 1: Framing and buckets
