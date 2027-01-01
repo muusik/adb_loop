@@ -44,9 +44,9 @@ app's process: that needs code in an app, and the high-performance lock is docum
 effect from Android 14 (not checked here).
 
 Two jobs' boosts are one on the phone: the second replaces the first's timer, and the first's end
-ends both, so the second's transfer goes on in power save. It needs adb as root on the phone
-(LineageOS's rooted debugging); without it, or without hi-perf mode, it says so in one line and the
-transfer runs as before. The emulator and ~ADB_LOOP_BOOST=0~ get none.
+ends both, so the second's transfer goes on in power save. It needs adb as root on the phone (/Adb
+as root/ below); without it, or without hi-perf mode, it says so in one line and the transfer runs
+as before. The emulator and ~ADB_LOOP_BOOST=0~ get none.
 
 ** TODO Whether the boost prevents the stall
 
@@ -100,6 +100,26 @@ Tried on the Moto Z2 the same day, on battery with the screen off and asleep for
 30 s before each call, without and with that lock in turn, six times each. Without it the CPU
 suspended 0.2–0.3 s into five of the six boosts: two ran out at 20 s, one took 19.7 s, two slept
 only 0.1 s. With it there was no suspend in any of the six, and each took 0.2–0.4 s.
+
+** Adb as root
+:PROPERTIES:
+:CUSTOM_ID: adb-as-root
+:DOCS:     10
+:ANCHOR:   [[file:../link.sh::link_root() {]] i=d5aa9aa8 b=17be12fc
+:END:
+:HISTORY:
+- 2027-01-01: =link_root=. Two installs of sign_reader's app onto the sleeping phone failed, the
+  second at the install's limit of 300 s, after the line "adb is not root on the phone": the boost
+  had never come on. With adb switched to root and the APK sent by =send.sh=, the same install took
+  6 s, the screen still off.
+:END:
+
+The boost needs root, and adb is the shell user's again after the phone restarts. So when the phone
+says "not root", =link_root= runs =adb root=, which restarts the phone's adbd and drops every
+connection to it, waits for the phone with =phone_wait= and asks for the boost again. Root stays on
+afterwards. The pull's monitor renews its boost quietly and never does this, since it would cut the
+pull's own streams. A phone that refuses (LineageOS's Rooted debugging off) is said, with its words,
+and the transfer goes on without the boost; ~ADB_LOOP_ROOT=0~ leaves adb as it is.
 
 * Measured on the Moto Z2 (2026-12-08)
 

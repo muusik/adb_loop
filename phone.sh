@@ -15,6 +15,14 @@
 
 phone_vpn=100.64.0.3:5555
 
+# What a transfer does on a bad link, the same for a pull (pull.sh, stream.sh) and a send (send.sh): a call that brings
+# nothing for phone_stall seconds is ended, then the phone is waited for, phone_wait_tries tries of phone_wait.
+# shellcheck disable=SC2034  # read by the scripts that source this
+{
+  phone_stall=${ADB_LOOP_STALL:-60}
+  phone_wait_tries=${ADB_LOOP_WAIT_TRIES:-15}
+}
+
 # Ctrl-C reaches the command: plain timeout moves to a process group of its own, so the terminal's signal ends only the
 # script around it, and adb waits on to the end of its limit.
 timeout() { command timeout --foreground "$@"; }

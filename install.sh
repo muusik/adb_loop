@@ -17,9 +17,11 @@
 #                         the logcat is not cleared. Default: nothing to keep
 #
 # install_apk APK LABEL [EXTRA ...] installs on the phone that ANDROID_SERIAL names (phone_reach or phone_connect
-# first), with adb's --fastdeploy: only the APK's entries that differ from the installed one's cross the link, from
-# Google's platform-tools 36.0.0 (37.0.1 refuses it on an API 35 phone, and Debian's adb installs the whole APK). An
-# install can say success and leave the old build in place (over a VPN, once), so the package's update time is read
+# first). Over the network the APK goes as send.sh sends it, gzipped and in pieces, each try going on from what the phone
+# has, and the phone installs it from its own copy, so that a link that stalls or drops costs a piece and not the
+# install. Over USB and on the emulator it is adb install's, with --fastdeploy: only the APK's entries that differ from
+# the installed one's cross, from Google's platform-tools 36.0.0 (37.0.1 refuses it on an API 35 phone, and Debian's adb
+# installs the whole APK); few may be equal (0.43 % and 0.00 % of the bytes in two installs). An install can say success and leave the old build in place (over a VPN, once), so the package's update time is read
 # before and after, and the same time is a failure. Then the label is recorded, the logcat cleared, so that the next
 # dump starts with this build, and the app, which an install ends, started again if it was running, never on a phone
 # where it was closed; EXTRA goes to its am start (--es key value); a start that fails is only said. The logcat never
@@ -45,6 +47,7 @@
 . "$adb_loop_path/phone.sh"
 . "$adb_loop_path/lease.sh"
 . "$adb_loop_path/link.sh"
+. "$adb_loop_path/send.sh"
 
 install_before_clear() { return 0; }
 
@@ -127,13 +130,23 @@ install_apk_held() {
   else echo "installed, but the app, which was running, was not started again" >&2; fi
 }
 
+# The APK onto the phone and installed: pm's or adb's own words, and its status
+install_apk_cross() {
+  case "${ANDROID_SERIAL:-}" in
+    *:*) ;;
+    *) timeout 300 adb install -r --fastdeploy "$1" </dev/null 2>&1; return ;;
+  esac
+  send_file "$1" "$adb_loop_package" 2>&1 || return 1
+  send_install "$send_path" 2>&1
+}
+
 # The install itself, from the APK's transfer to the logcat, with install_apk_held's variables.
 install_apk_boosted() {
   install_started=$(date +%s)
   install_out=$(mktemp) || return 1
   # the output on the terminal as it comes, and kept for the reason of a failure; the status through a file, since a
   # pipeline's is tee's
-  { timeout 300 adb install -r --fastdeploy "$install_file" </dev/null 2>&1; command echo $? > "$install_out.rc"; } |
+  { install_apk_cross "$install_file"; command echo $? > "$install_out.rc"; } |
     tee "$install_out"
   install_rc=$(cat "$install_out.rc" 2>/dev/null || command echo 1)
   install_incompatible=no
@@ -143,7 +156,7 @@ install_apk_boosted() {
     echo "the copy on ${ANDROID_SERIAL:-the phone} is signed by another key: not installed" >&2
     return 3
   fi
-  [ "$install_rc" -eq 0 ] || { echo "adb install failed (status $install_rc)" >&2; return 1; }
+  [ "$install_rc" -eq 0 ] || { echo "the install failed (status $install_rc)" >&2; return 1; }
   echo "install took $(($(date +%s) - install_started)) s"
   # read again while the phone does not answer: it dropped off adb mid-install once, and an empty reading passed
   install_after=$(app_updated); install_i=0
@@ -159,7 +172,7 @@ install_apk_boosted() {
   install_phone=${ANDROID_SERIAL:-$(timeout 10 adb get-serialno </dev/null 2>/dev/null)}
   if [ -n "${adb_loop_label_file:-}" ]; then
     install_i=0
-    until timeout 20 adb shell "echo '$install_label' > '$adb_loop_label_file'" </dev/null; do
+    until timeout 20 adb shell "echo '$install_label' > '$adb_loop_label_file' || { rm -f '$adb_loop_label_file'; echo '$install_label' > '$adb_loop_label_file'; }" </dev/null; do
       install_i=$((install_i + 1))
       [ $install_i -lt 3 ] || { install_unrecorded="on the phone ($adb_loop_label_file)"; break; }
       sleep 2

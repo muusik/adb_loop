@@ -54,7 +54,6 @@ keep_days=${KEEP_DAYS:-7}
 min_kb=${PRUNE_MIN_KB:-100}
 # the prune's hash calls, in bytes of the files they hash
 prune_hash_bytes=${PRUNE_HASH_BYTES:-67108864}
-pull_wait_tries=${ADB_LOOP_WAIT_TRIES:-15}
 pull_attempts=3
 zip="cat"; unzip="cat"
 pull_status_dir=${ADB_LOOP_STATUS_DIR:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/adb_loop}
@@ -401,7 +400,7 @@ pull_all() {
 pull_list() {
   list=$(list_files "$@")
   [ -z "$list" ] || return 0
-  phone_wait "$pull_wait_tries" || return 1
+  phone_wait "$phone_wait_tries" || return 1
   list=$(list_files "$@")
 }
 
@@ -686,7 +685,7 @@ EOF
     fi
     pull_state=waiting
     status "waiting for the phone, after pass $f_pass"
-    if ! phone_wait "$pull_wait_tries" || ! pull_list "$@" || [ -z "$list" ]; then
+    if ! phone_wait "$phone_wait_tries" || ! pull_list "$@" || [ -z "$list" ]; then
       echo "the phone went away after pass $f_pass; run again to go on (what came is kept)" >&2
       f_rc=1; break
     fi

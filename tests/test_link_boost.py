@@ -138,9 +138,15 @@ class HostSide(unittest.TestCase):
         self.assertIn("adb_loop_boost 0 adb_loop_link", calls[1])
 
     def test_not_root_says_so_and_ends_nothing(self):
-        r, calls = self.run_it("link_boost 360; link_unboost", answer="'boost: not root'")
-        self.assertEqual(r.stdout, "Wi-Fi's power save left as it is: adb is not root on the phone\n")
+        r, calls = self.run_it("sleep() { :; }; link_boost 360; link_unboost",
+                               body='case "$1" in root) echo "refused" ;; *) echo "boost: not root" ;; esac')
+        self.assertEqual(r.stdout, "Wi-Fi's power save left as it is: adb is not root on the phone (refused)\n")
         self.assertEqual(len(calls), 1)
+
+    def test_quiet_never_switches_adb_to_root(self):
+        # pull.sh's monitor: adb root would drop the streams
+        r, calls = self.run_it("link_root() { echo switched; }; link_boost 600 quiet", answer="'boost: not root'")
+        self.assertEqual((r.stdout, len(calls)), ("", 1))
 
     def test_quiet(self):
         r, _ = self.run_it("link_boost 600 quiet", answer="'boost: on 600 lock'")

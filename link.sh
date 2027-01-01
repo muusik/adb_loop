@@ -165,7 +165,13 @@ link_hints() {
 # Called again it replaces the timer, so a long transfer renews it (pull.sh's monitor every 5 minutes). link_unboost
 # ends it at once, as the scripts do when their transfer ends; the timer is for when they cannot (the machine gone, the
 # script killed). A second job's boost replaces the first's, and the first's end then ends both: the second's transfer
-# goes on, slower. Nothing when adb is not root on the phone (it says so), on the emulator, or with ADB_LOOP_BOOST=0.
+# goes on, slower. Nothing on the emulator, or with ADB_LOOP_BOOST=0.
+#
+# It needs adb as root. An install on 2027-01-01 found it was not, said so, went on without the boost and ran into its
+# limit. So when adb is not root, link_root switches it (adb root, which restarts the phone's adbd and drops every
+# connection to it) and the boost is asked for again; not when quiet, as pull.sh's monitor is while the streams run.
+# Where the phone refuses (Developer options, Rooted debugging) it says so, and the transfer goes on without.
+# ADB_LOOP_ROOT=0 leaves adb as it is.
 
 link_boost_name=adb_loop_link
 link_boost_dir=/data/local/tmp
@@ -228,11 +234,44 @@ link_boost_call() {
   esac
 }
 
+# adb as root on the phone, and the phone back from adbd's restart; 1 when it is not to be had, with link_root_why
+link_root() {
+  link_root_why=
+  [ "${ADB_LOOP_ROOT:-1}" != 0 ] || { link_root_why="ADB_LOOP_ROOT=0"; return 1; }
+  link_root_said=$(timeout 30 adb root </dev/null 2>&1 | tr -d '\r' | tail -n 1)
+  link_root_i=0
+  while [ "$link_root_i" -lt 10 ]; do
+    sleep 1
+    # phone_wait makes the connection again that adbd's restart dropped (phone.sh, which every caller but a test has)
+    if ! command -v phone_wait >/dev/null || phone_wait 1; then
+      link_root_id=$(timeout 10 adb shell id -u </dev/null 2>/dev/null | tr -d '\r')
+      [ "$link_root_id" != 0 ] || return 0
+      # an answer as another user, and no restart under way: refused
+      case "$link_root_said" in *restarting*) ;; *) break ;; esac
+    fi
+    link_root_i=$((link_root_i + 1))
+  done
+  link_root_why=${link_root_said:-adb root did not answer}
+  return 1
+}
+
+# Whether a boost is on that this script did not start
+link_boost_others() {
+  case "${ANDROID_SERIAL:-}" in emulator-*) return 1 ;; esac
+  link_boost_on=$(timeout 20 adb shell "p=\$(cat $link_boost_dir/$link_boost_name.pid 2>/dev/null); [ -n \"\$p\" ] && [ -d /proc/\$p ] && echo on" </dev/null 2>/dev/null | tr -d '\r')
+  [ "$link_boost_on" = on ]
+}
+
 # link_boost SECONDS [quiet]: says what it did, one line, unless quiet; link_boosted is yes when it is on
 link_boost() {
   [ "${ADB_LOOP_BOOST:-1}" != 0 ] || return 0
   case "${ANDROID_SERIAL:-}" in emulator-*) return 0 ;; esac
   link_boost_call "$1"
+  link_root_why=
+  if [ "$link_boost_out" = "boost: not root" ] && [ "${2:-}" != quiet ] && link_root; then
+    echo "adb switched to root on the phone"
+    link_boost_call "$1"
+  fi
   case "$link_boost_out" in "boost: on"*) link_boosted=yes ;; *) link_boosted= ;; esac
   link_boost_late=
   [ "${link_boost_waited:-0}" -lt 5 ] || link_boost_late="; the phone answered after $link_boost_waited s"
@@ -240,7 +279,7 @@ link_boost() {
   case "$link_boost_out" in
     "boost: on "*" lock") echo "Wi-Fi's power save off on the phone for up to $1 s (link boost$link_boost_late)" ;;
     "boost: on "*) echo "Wi-Fi's power save off on the phone for up to $1 s, without a wake lock: its end may come late" ;;
-    "boost: not root") echo "Wi-Fi's power save left as it is: adb is not root on the phone" ;;
+    "boost: not root") echo "Wi-Fi's power save left as it is: adb is not root on the phone${link_root_why:+ ($link_root_why)}" ;;
     "boost: no hi-perf mode") echo "Wi-Fi's power save left as it is: the phone has no cmd wifi force-hi-perf-mode" ;;
     "wait: "*) echo "Wi-Fi's power save left as it is: the phone did not answer adb for ${link_boost_out#wait: } s" ;;
     "shell: "*) echo "Wi-Fi's power save left as it is: adb's shell to the phone failed" \

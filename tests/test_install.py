@@ -18,14 +18,7 @@ PACKAGE = "com.example.app"
 BODY = r"""
 [ "$1" = -s ] && shift 2
 case "$1" in
-  install)
-    [ -z "$INCOMPATIBLE" ] || { echo "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]"; exit 1; }
-    [ -z "$FAIL" ] || { echo "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"; exit 1; }
-    rm -f "$STATE/running"
-    echo "${BL_LEASES_HELD:-}" > "$STATE/leases"
-    [ -n "$STALE" ] || echo "2026-11-07 12:00:01" > "$STATE/updated"
-    echo "${DROP:-0}" > "$STATE/drop"
-    echo Success ;;
+  install) shift; exec pm install "$@" ;;
   logcat)
     [ "$2" = -c ] || exit 0
     echo clear >> "$STATE/order"
@@ -34,8 +27,11 @@ case "$1" in
   get-serialno) echo USB123 ;;
   shell)
     shift
-    [ -t 0 ] || cat > /dev/null
+    if [ -t 0 ]; then : ; else cat; fi > "$STATE/in.$$"
     case "$*" in
+      *adb_loop.*)   # send.sh's, run here
+        printf '%s' "$*" | sed "s#/data/local/tmp#$STATE#g" > "$STATE/cmd.$$"
+        sh "$STATE/cmd.$$" < "$STATE/in.$$"; exit ;;
       "pidof $PACKAGE") cat "$STATE/running" 2>/dev/null || exit 1 ;;
       "dumpsys package $PACKAGE")
         drop=$(cat "$STATE/drop" 2>/dev/null || echo 0)
@@ -56,6 +52,22 @@ case "$1" in
 esac
 """
 
+# What the phone's package manager does, for adb install and for send.sh's pm install
+PM = r"""
+[ -z "$INCOMPATIBLE" ] || { echo "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]"; exit 1; }
+[ -z "$FAIL" ] || { echo "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"; exit 1; }
+rm -f "$STATE/running"
+echo "${BL_LEASES_HELD:-}" > "$STATE/leases"
+[ -n "$STALE" ] || echo "2026-11-07 12:00:01" > "$STATE/updated"
+echo "${DROP:-0}" > "$STATE/drop"
+echo Success
+"""
+# toybox's setsid -d returns at once
+SETSID = r"""
+shift
+"$@" &
+"""
+
 
 class Phone(unittest.TestCase):
     """The stub phone and a run of install.sh over it."""
@@ -64,6 +76,13 @@ class Phone(unittest.TestCase):
         self.top = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.top)
         self.stub = StubAdb(self.top, BODY)
+        for name, text in (("pm", PM), ("setsid", SETSID)):
+            path = os.path.join(self.top, name)
+            with open(path, "w") as f:
+                f.write("#!/bin/sh\n" + text)
+            os.chmod(path, 0o755)
+        with open(os.path.join(self.top, "app.apk"), "wb") as f:
+            f.write(os.urandom(5000))
         self.state = os.path.join(self.top, "state")
         os.mkdir(self.state)
         self.write("updated", "2026-11-01 08:00:00\n")
@@ -94,14 +113,18 @@ class Phone(unittest.TestCase):
             env["ANDROID_SERIAL"] = serial
         # the leases in a directory of the test's own, never the machine's
         env.update(STATE=self.state, PACKAGE=PACKAGE, BL_LEASE_DIR=os.path.join(self.top, "leases"), **env_extra)
-        return subprocess.run(["sh", script], env=env, capture_output=True, text=True, timeout=60)
+        return subprocess.run(["sh", script], env=env, capture_output=True, text=True, timeout=60,
+                              cwd=self.top, stdin=subprocess.DEVNULL)
 
 
 class Install(Phone):
     def test_installed_recorded_and_the_logcat_kept_then_cleared(self):
         r = self.run_it("install_apk app.apk v1.2-3-abc")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("install -r --fastdeploy app.apk", self.stub.calls())
+        self.assertNotIn("install -r --fastdeploy app.apk", self.stub.calls())
+        self.assertIn("sending 5 kB", r.stdout)
+        self.assertIn("Success", r.stdout)
+        self.assertEqual([n for n in os.listdir(self.state) if n.startswith("adb_loop.")], [])
         self.assertIn("kept full", r.stdout)
         self.assertEqual(self.read("logcat"), "cleared\n")
         self.assertEqual(self.read("app_installed"), "v1.2-3-abc\n")
@@ -109,6 +132,14 @@ class Install(Phone):
             fields = f.read().rstrip("\n").split("\t")
         self.assertEqual(fields[1:], ["v1.2-3-abc", "lan:5555", "app.apk"])
         self.assertIn("installed v1.2-3-abc on lan:5555", r.stdout)
+
+    def test_over_usb_and_on_the_emulator_it_is_adbs_install(self):
+        for serial in ("USB9", "emulator-5554"):
+            self.write("updated", "2026-11-01 08:00:00\n")
+            r = self.run_it("install_apk app.apk v1", serial=serial)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("install -r --fastdeploy app.apk", self.stub.calls())
+            self.assertNotIn("sending", r.stdout)
 
     def test_the_label_first_and_the_boost_until_the_logcat_is_done_with(self):
         r = self.run_it("install_apk app.apk v1")
@@ -268,7 +299,7 @@ class Order(Phone):
         self.assertEqual(r.returncode, 4)
         self.assertIn("lacks %s \"landed\", which main holds" % self.landed, r.stderr)
         self.assertEqual(self.read("order").split(), ["unboost"])
-        self.assertNotIn("install -r", self.stub.calls())
+        self.assertFalse([c for c in self.stub.calls() if "pm install" in c or c.startswith("install")])
         self.assertEqual(self.read("app_installed"), "v1.0-1-%s\n" % self.landed)
 
     def test_on_purpose_it_installs(self):

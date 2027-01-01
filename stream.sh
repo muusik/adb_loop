@@ -36,7 +36,7 @@ stream_end="-- end"
 # adbd closes a call whose command is over 64 kB ("error: closed": 65 279 bytes went, 65 284 did not; Z2 Force,
 # 2026-11-21), so a bucket's command, about 1.1 times its plan, stays under it with room
 stream_plan_bytes=${STREAM_PLAN_BYTES:-50000}
-stream_stall=${ADB_LOOP_STALL:-60}
+stream_stall=${phone_stall:-${ADB_LOOP_STALL:-60}}
 # the file in which a bucket's demuxer names what it is writing, for the watchdog and pull.sh's monitor: the path, then
 # "have len", the size it had and the bytes to come; empty between files (set by stream_bucket)
 stream_at=
